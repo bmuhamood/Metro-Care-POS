@@ -1,5 +1,5 @@
 -- =====================================================================
--- JJ Fresh Chemicals POS - Users security questions (password recovery)
+-- JJ Fresh POS - Users security questions (password recovery)
 -- Run this in: Supabase Dashboard > SQL Editor > New query
 -- Adds password-recovery support: security question + hashed answer.
 -- Backfills the default question and answer ("1234") for all existing

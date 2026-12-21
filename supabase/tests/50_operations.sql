@@ -30,7 +30,7 @@ grant all on all tables in schema test to public;
 do $$
 declare
   biz uuid := (select id from businesses where slug='metro-care-pos'); mk uuid := (select id from businesses where slug='mukasa-general');
-  r jsonb; s1 jsonb; stock numeric; item_half text; br text;
+  r jsonb; rep_ jsonb; s1 jsonb; stock numeric; item_half text; br text;
 
 begin
   reset role;
@@ -120,12 +120,24 @@ begin
 
   -- 7. returns (partial)
   select id into item_half from sale_items where sale_id = s1->>'id' and unit_label = 'Half KG';
+  reset role;
+  create temp table pb as select profit, cost_total from sale_profits where tenant_id = biz and sale_id = s1->>'id';
   perform test.act('0700000000');
   r := public.return_sale(jsonb_build_object('tenant_id', biz, 'sale_id', s1->>'id', 'reason','damaged', 'client_ref','ret-1',
         'items', jsonb_build_array(jsonb_build_object('sale_item_id', item_half, 'qty', 1))));
   reset role;
   select quantity into stock from branch_stock where tenant_id=biz and product_id='rice' and branch_id=br;
   perform test.chk('return Half KG: +0.5 KG back, refund 1750, not fully returned', stock = 91.9 - 1 + 0.5 and (r->>'totalRefund')::numeric = 1750 and not (r->>'fullyReturned')::boolean, 'stock='||stock);
+  perform test.chk('return: profit reduced by exactly refund minus cost (1750 - 0.5kg x 3300 = 100)',
+     (select pb.profit - sp.profit from pb, sale_profits sp where sp.tenant_id = biz and sp.sale_id = s1->>'id') = 100 and
+     (select pb.cost_total - sp.cost_total from pb, sale_profits sp where sp.tenant_id = biz and sp.sale_id = s1->>'id') = 1650,
+     (select (pb.profit - sp.profit)::text from pb, sale_profits sp where sp.tenant_id = biz and sp.sale_id = s1->>'id'));
+  perform test.chk('item cost snapshot exists', (select count(*) from sale_item_costs where sale_item_id = item_half) = 1);
+  perform test.act('0700000000');
+  rep_ := public.report_summary(biz, current_date - 1, current_date, null);
+  perform test.chk('return: report_summary net = gross - refunds, profit visible to owner, top products present',
+     (rep_->>'netSales')::numeric = (rep_->>'grossSales')::numeric - (rep_->>'refunds')::numeric and (rep_->>'refunds')::numeric = 1750
+     and rep_->'profit' <> 'null'::jsonb and jsonb_array_length(rep_->'topProducts') >= 1, rep_::text);
   perform test.act('0700000000');
   perform test.fails('cannot return more than was sold', format($q$select public.return_sale(%L::jsonb)$q$, jsonb_build_object('tenant_id', biz, 'sale_id', s1->>'id','client_ref','ret-2',
         'items', jsonb_build_array(jsonb_build_object('sale_item_id', item_half, 'qty', 1)))), '%cannot return%');
@@ -144,7 +156,7 @@ begin
   r := public.create_sale(jsonb_build_object('tenant_id', biz, 'branch_id', br, 'client_ref','sale-c1',
      'items', jsonb_build_array(jsonb_build_object('product_id','rice','unit_id','k1','qty',1)), 'payments', jsonb_build_array(jsonb_build_object('method','cash','amount',3500))));
   perform test.chk('cashier can sell', r->>'id' is not null);
-  perform test.chk('cashier cannot read cost prices', (select count(*) from product_costs) = 0);
+  perform test.chk('cashier cannot read cost prices or item cost snapshots', (select count(*) from product_costs) = 0 and (select count(*) from sale_item_costs) = 0);
   perform test.chk('cashier cannot read profits', (select count(*) from sale_profits) = 0);
   perform test.chk('cashier get_cost_data is empty', jsonb_array_length((public.get_cost_data(biz))->'costs') = 0 and jsonb_array_length((public.get_cost_data(biz))->'profits') = 0);
   perform test.fails('cashier cannot give discounts', format($q$select public.create_sale(%L::jsonb)$q$, jsonb_build_object('tenant_id', biz, 'branch_id', br, 'client_ref','sale-c2',

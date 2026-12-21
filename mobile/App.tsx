@@ -28,7 +28,7 @@ function Root() {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
         <Text style={{ fontSize: 28, fontWeight: '800', color: colors.primary, marginBottom: 16 }}>
-          JJ Fresh Chemicals
+          JJ Fresh
         </Text>
         <ActivityIndicator color={colors.primary} />
       </View>

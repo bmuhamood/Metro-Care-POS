@@ -106,6 +106,8 @@ export const SalesHistory: React.FC = () => {
       : undefined;
 
     printReceipt({
+      format: settings.receiptFormat,
+      taxId: settings.taxId,
       businessName: settings.businessName,
       businessAddress: settings.businessAddress,
       businessPhone: settings.businessPhone,

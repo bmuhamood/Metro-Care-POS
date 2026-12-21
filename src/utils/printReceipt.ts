@@ -1,6 +1,6 @@
 // ============================================
 // Receipt Printing Utility
-// Generates a thermal-printer friendly (80mm) receipt
+// Generates a receipt for 58mm / 80mm thermal paper or A4, following the business setting
 // and opens the browser print dialog.
 // Used by both the POS and the Sales History view.
 // ============================================
@@ -42,6 +42,9 @@ export interface ReceiptData {
   isReprint?: boolean;
   /** Marks refunded/returned sales on receipts */
   isRefunded?: boolean;
+  /** Paper size from Settings. Default 80mm. */
+  format?: '58mm' | '80mm' | 'a4';
+  taxId?: string;
   /** Show change row when change is due (default: true) */
   showChange?: boolean;
 }
@@ -61,7 +64,14 @@ const escapeHtml = (value: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+export const PAPER = {
+  '58mm': { width: '58mm', page: '58mm auto', margin: '2mm', pad: '6px', font: 10, title: 13, logoW: 60, logoH: 36, centered: false },
+  '80mm': { width: '80mm', page: '80mm auto', margin: '3mm', pad: '12px', font: 12, title: 16, logoW: 90, logoH: 48, centered: false },
+  a4: { width: '190mm', page: 'A4', margin: '10mm', pad: '16px', font: 14, title: 24, logoW: 140, logoH: 80, centered: true },
+} as const;
+
 export function buildReceiptHtml(r: ReceiptData): string {
+  const paper = PAPER[r.format || '80mm'] || PAPER['80mm'];
   const itemRows = r.items
     .map(
       (item) => `
@@ -91,15 +101,16 @@ export function buildReceiptHtml(r: ReceiptData): string {
     background: #fff;
     margin: 0;
     padding: 12px;
-    width: 80mm;
-    font-size: 12px;
+    width: ${paper.width};
+    ${paper.centered ? 'margin: 0 auto;' : ''}
+    font-size: ${paper.font}px;
     line-height: 1.45;
   }
   .center { text-align: center; }
   .right { text-align: right; }
   .muted { color: #444; }
-  .business { font-size: 16px; font-weight: bold; letter-spacing: 0.5px; }
-  .logo { max-width: 90px; max-height: 48px; margin: 0 auto 4px auto; object-fit: contain; }
+  .business { font-size: ${paper.title}px; font-weight: bold; letter-spacing: 0.5px; }
+  .logo { max-width: ${paper.logoW}px; max-height: ${paper.logoH}px; margin: 0 auto 4px auto; object-fit: contain; }
   .small { font-size: 11px; }
   .divider { border-top: 1px dashed #000; margin: 8px 0; }
   table { width: 100%; border-collapse: collapse; }
@@ -144,7 +155,7 @@ export function buildReceiptHtml(r: ReceiptData): string {
   @media print {
     .toolbar { display: none; }
     body { padding: 0; width: auto; }
-    @page { size: 80mm auto; margin: 3mm; }
+    @page { size: ${paper.page}; margin: ${paper.margin}; }
   }
 </style>
 </head>
@@ -162,6 +173,7 @@ export function buildReceiptHtml(r: ReceiptData): string {
     <div class="business">${escapeHtml(r.businessName)}</div>
     ${r.branchName ? `<div class="small">${escapeHtml(r.branchName)}</div>` : ''}
     ${r.businessAddress ? `<div class="small muted">${escapeHtml(r.businessAddress)}</div>` : ''}
+    ${r.taxId ? `<div class="small muted">TIN: ${escapeHtml(r.taxId)}</div>` : ''}
     ${r.businessPhone ? `<div class="small muted">${escapeHtml(r.businessPhone)}</div>` : ''}
   </div>
 

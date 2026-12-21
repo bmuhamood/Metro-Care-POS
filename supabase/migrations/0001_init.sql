@@ -1,5 +1,5 @@
 -- =====================================================================
--- JJ Fresh Chemicals POS - Supabase schema
+-- JJ Fresh POS - Supabase schema
 -- Run this in: Supabase Dashboard > SQL Editor > New query
 -- (all tables are created open to the anon/publishable key - no RLS)
 -- =====================================================================

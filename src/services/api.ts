@@ -168,8 +168,24 @@ const supplierFromDb = (s: any): Supplier => ({ id: String(s.id), name: s.name, 
 const customerToDb = (c: Customer) => ({ id: c.id, name: c.name, phone: c.phone, email: c.email || null, address: c.address || null, credit_balance: c.creditBalance, total_purchases: c.totalPurchases, created_at: c.createdAt, is_active: c.isActive });
 const customerFromDb = (c: any): Customer => ({ id: String(c.id), name: c.name, phone: c.phone || '', email: c.email || undefined, address: c.address || undefined, creditBalance: Number(c.credit_balance || 0), totalPurchases: Number(c.total_purchases || 0), createdAt: c.created_at, isActive: c.is_active });
 
-const productToDb = (p: Product) => ({ base_unit: p.baseUnit || 'piece', selling_units: p.sellingUnits || [], purchase_units: p.purchaseUnits || [], id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category_id: p.categoryId, supplier_id: p.supplierId || null, description: p.description, selling_price: p.sellingPrice, vat_percent: p.vatPercent, minimum_stock: p.minimumStock, expiry_date: p.expiryDate || null, image_url: p.imageUrl || null, is_active: p.isActive, created_at: p.createdAt });
-const productFromDb = (p: any): Product => ({ id: String(p.id), name: p.name, sku: p.sku, barcode: p.barcode || '', categoryId: String(p.category_id), supplierId: p.supplier_id ? String(p.supplier_id) : '', description: p.description || '', buyingPrice: 0, sellingPrice: Number(p.selling_price), vatPercent: Number(p.vat_percent || 0), minimumStock: snapQty(p.minimum_stock), expiryDate: p.expiry_date || undefined, imageUrl: p.image_url || undefined, isActive: p.is_active, createdAt: p.created_at, baseUnit: p.base_unit || 'piece', sellingUnits: Array.isArray(p.selling_units) ? p.selling_units : [], purchaseUnits: Array.isArray(p.purchase_units) ? p.purchase_units : [] });
+/** Cleans selling/purchase units so a bad saved row can never break the till (missing size, name or id). */
+export const normalizeUnits = (raw: any): { id: string; label: string; factorToBase: number; price?: number; isDefault?: boolean }[] => {
+  if (!Array.isArray(raw)) return [];
+  const out: { id: string; label: string; factorToBase: number; price?: number; isDefault?: boolean }[] = [];
+  for (const e of raw) {
+    if (!e || typeof e !== 'object') continue;
+    const label = String(e.label ?? e.name ?? '').trim();
+    const factor = Number(e.factorToBase ?? e.factor_to_base ?? e.factor);
+    if (!label || !Number.isFinite(factor) || factor <= 0) continue;
+    const id = String(e.id || '').trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `u${out.length}`;
+    const price = Number(e.price);
+    out.push({ id, label, factorToBase: factor, ...(Number.isFinite(price) && price > 0 ? { price } : {}), ...(e.isDefault ? { isDefault: true } : {}) });
+  }
+  return out;
+};
+
+const productToDb = (p: Product) => ({ base_unit: p.baseUnit || 'piece', selling_units: normalizeUnits(p.sellingUnits), purchase_units: normalizeUnits(p.purchaseUnits), id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category_id: p.categoryId, supplier_id: p.supplierId || null, description: p.description, selling_price: p.sellingPrice, vat_percent: p.vatPercent, minimum_stock: p.minimumStock, expiry_date: p.expiryDate || null, image_url: p.imageUrl || null, is_active: p.isActive, created_at: p.createdAt });
+const productFromDb = (p: any): Product => ({ id: String(p.id), name: p.name, sku: p.sku, barcode: p.barcode || '', categoryId: String(p.category_id), supplierId: p.supplier_id ? String(p.supplier_id) : '', description: p.description || '', buyingPrice: 0, sellingPrice: Number(p.selling_price), vatPercent: Number(p.vat_percent || 0), minimumStock: snapQty(p.minimum_stock), expiryDate: p.expiry_date || undefined, imageUrl: p.image_url || undefined, isActive: p.is_active, createdAt: p.created_at, baseUnit: p.base_unit || 'piece', sellingUnits: normalizeUnits(p.selling_units), purchaseUnits: normalizeUnits(p.purchase_units) });
 
 const stockFromDb = (s: any): BranchStock => ({ id: String(s.id), productId: String(s.product_id), branchId: String(s.branch_id), quantity: snapQty(s.quantity), lastUpdated: s.last_updated, sellingPrice: s.selling_price != null ? Number(s.selling_price) : undefined, buyingPrice: undefined });
 

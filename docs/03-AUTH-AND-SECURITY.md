@@ -2,7 +2,7 @@
 
 ## How login works (no email, no email sending)
 - Login = mobile number (07xx becomes 2567xx) or a simple username. Passwords can be short (min 4).
-- Each login maps to a synthetic, pre-confirmed Supabase Auth email `<normalized>@login.metrocare.pos`. No email is ever sent.
+- Each login maps to a synthetic, pre-confirmed Supabase Auth email `<normalized>@login.metrocare.com`. No email is ever sent.
 - Web and mobile call `signInWithPassword`; passwords are only changed through the RPCs `create_employee`, `set_user_password`, `set_user_login`.
 - Access control is Row-Level Security by business membership, role, branch and permission. The service-role key is never in the web or mobile apps.
 - Admins forgot a password? The owner/admin resets it from Users (the old security-question flow was removed).
