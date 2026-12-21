@@ -6,13 +6,13 @@ from pos.models import Branch, BranchStock, Category, Customer, Product, Supplie
 
 
 class Command(BaseCommand):
-    help = 'Seed JJ Fresh Chemicals demo data'
+    help = 'Seed JJ Fresh demo data'
 
     def handle(self, *args, **options):
         masindi, _ = Branch.objects.get_or_create(name='Masindi Shop')
         iganga, _ = Branch.objects.get_or_create(name='Iganga Shop')
 
-        for name in ['Chemical', 'Bottles', 'Tins', 'Kaveras', 'Drinks', 'Others']:
+        for name in ['General', 'Bottles', 'Tins', 'Kaveras', 'Drinks', 'Others']:
             Category.objects.get_or_create(name=name)
 
         supplier, _ = Supplier.objects.get_or_create(name='JJ Fresh HQ Supplier')
@@ -27,7 +27,7 @@ class Command(BaseCommand):
         User.objects.create_user(username='peter', password='1234', first_name='Peter', role='cashier', branch=iganga)
 
         products = [
-            ('Bleach Chemical 5L', 'SKU-001', 'Chemical', '15000', '22000'),
+            ('Bleach 5L', 'SKU-001', 'General', '15000', '22000'),
             ('Plastic Bottle 1L', 'SKU-002', 'Bottles', '2500', '4000'),
             ('Kavera Small', 'SKU-003', 'Kaveras', '50', '100'),
             ('Coca-Cola 500ml', 'SKU-004', 'Drinks', '1500', '2000'),

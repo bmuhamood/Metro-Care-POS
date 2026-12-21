@@ -1,4 +1,4 @@
-# JJ FRESH CHEMICALS — INVENTORY & POS SYSTEM
+# JJ FRESH — INVENTORY & POS SYSTEM
 
 ## Client Delivery Report
 
@@ -20,7 +20,7 @@
 
 | Project | Details |
 |---|---|
-| **Client** | JJ Fresh Chemicals |
+| **Client** | JJ Fresh |
 | **System** | Inventory & Point-of-Sale (POS) Management System |
 | **Live URL** | https://jj-fresh-checmicals.vercel.app |
 | **Platforms** | Web (Desktop, Tablet & Mobile) — PWA, installable on Android/iOS |
@@ -32,7 +32,7 @@
 
 ## 1. Executive Summary
 
-We have delivered a complete, cloud-connected **Inventory and Point-of-Sale (POS) system** for JJ Fresh Chemicals. The system manages **sales, stock, suppliers, customers, credit accounts, expenses, branch transfers, staff users and reports** across **two branches (Masindi & Iganga)** — all connected to a single central cloud database.
+We have delivered a complete, cloud-connected **Inventory and Point-of-Sale (POS) system** for JJ Fresh. The system manages **sales, stock, suppliers, customers, credit accounts, expenses, branch transfers, staff users and reports** across **two branches (Masindi & Iganga)** — all connected to a single central cloud database.
 
 The system previously relied on data stored inside the browser. **We rebuilt it to read and write everything from a central cloud database (Supabase/PostgreSQL)**, so both branches and every device always see the same live numbers. The app works even when the internet drops — any sale or change made offline is queued on the device and **automatically synced to the cloud** when the connection returns.
 

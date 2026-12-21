@@ -20,7 +20,7 @@ begin
       into nm, ph, ad, em, lg
       from public.system_settings order by id limit 1;
     insert into public.businesses (name, slug, phone, address, email, logo_url, business_type)
-      values (coalesce(nm, 'JJ Fresh Chemicals'), 'jj-fresh', ph, ad, em, lg, 'retail')
+      values (coalesce(nm, 'JJ Fresh'), 'jj-fresh', ph, ad, em, lg, 'retail')
       returning id into biz;
   end if;
   if not exists (select 1 from public.subscriptions where business_id = biz) then

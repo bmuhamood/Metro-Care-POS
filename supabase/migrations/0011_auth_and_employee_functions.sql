@@ -2,7 +2,7 @@
 -- 0011 AUTH + EMPLOYEE FUNCTIONS  (additive)
 -- Login = mobile number (or simple username) + password, no email sending.
 -- Each login maps to a Supabase Auth user with a synthetic address
--- <normalized-login>@login.metrocare.pos (see app.login_email) that is
+-- <normalized-login>@login.metrocare.com (see app.login_email) that is
 -- pre-confirmed, so supabase.auth.signInWithPassword() works without email.
 -- Passwords are stored by GoTrue (bcrypt). Nothing here touches public.users.password_hash.
 -- =====================================================================

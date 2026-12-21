@@ -6,7 +6,7 @@ import { StockRequest, StockRequestItem } from '../../types';
 import { FormError } from '../ui/FormError';
 
 const stockTypes = [
-  'Chemical', 'Bottles', 'Tins', 'Kaveras', 'Drinks', 'Others', 'General'
+  'Bottles', 'Tins', 'Kaveras', 'Drinks', 'Others', 'General'
 ];
 
 export const StockRequests: React.FC = () => {

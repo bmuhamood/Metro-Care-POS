@@ -60,6 +60,8 @@ export const TodaySales: React.FC<{ onNavigate?: (page: string) => void }> = ({ 
       : undefined;
 
     printReceipt({
+      format: settings.receiptFormat,
+      taxId: settings.taxId,
       businessName: settings.businessName,
       businessAddress: settings.businessAddress,
       businessPhone: settings.businessPhone,

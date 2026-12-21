@@ -55,7 +55,7 @@ Consequence: migrating to Supabase Auth and tenant RLS is not optional hardening
 - **No idempotency key.** Retrying after a timeout can double-deduct stock or double-record payments (the sale row upserts by id, but stock writes do not).
 - **JS floating-point money.** Totals use `Math.round` on floats. This is acceptable for whole-shilling UGX today but not for quantities such as 0.25 kg across many lines, or for other currencies.
 - **Single unit per product.** There is no base unit, purchase unit or conversion table. The product form and POS assume quantity is a bare number.
-- **Hard-coded business content.** Names like `'Masindi'` and `'Iganga'` and the IDs `'branch-1'` and `'branch-2'` appear in 15 places in `src/` and `mobile/src/` (for example the out-of-stock notification text). `'JJ Fresh Chemicals'` is the settings fallback.
+- **Hard-coded business content.** Names like `'Masindi'` and `'Iganga'` and the IDs `'branch-1'` and `'branch-2'` appear in 15 places in `src/` and `mobile/src/` (for example the out-of-stock notification text). `'JJ Fresh products'` is the settings fallback.
 - **Stock ledger exists** (`stock_movements` with previous and new stock) and is a good base, but it lacks `tenant_id`, base unit and a transaction link, and nothing stops edits to historical rows.
 
 ## 5. Where branch IDs are used (impact of adding tenants)

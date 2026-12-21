@@ -23,7 +23,7 @@ export const normalizeLogin = (input: string): string => {
   }
   return d.toLowerCase();
 };
-export const loginEmail = (input: string) => `${normalizeLogin(input)}@login.metrocare.pos`;
+export const loginEmail = (input: string) => `${normalizeLogin(input)}@login.metrocare.com`;
 
 export const resolveActiveBusiness = async (): Promise<MyBusiness | null> => {
   const { data, error } = await supabase.rpc('my_businesses');

@@ -21,7 +21,9 @@ import { useStore } from '../../store/useStore';
 import { formatCurrency, formatQuantity } from '../../data/seedData';
 import { reportError } from '../../utils/errorBus';
 import { Product, PaymentMethod, QuickSaleButton } from '../../types';
+import { QuantitySheet } from './QuantitySheet';
 import { printReceipt } from '../../utils/printReceipt';
+import { parseScaleBarcode, gramsToBaseQty } from '../../utils/scaleBarcode';
 import { can } from '../../utils/permissions';
 
 interface CartUnit { id: string; label: string; factor: number; isDefault?: boolean }
@@ -78,11 +80,15 @@ export const PointOfSale: React.FC = () => {
   // Per-branch pricing: the active branch's own selling price wins, otherwise the product default.
   const branchStockFor = (productId: string) =>
     branchStocks.find((bs) => bs.productId === productId && bs.branchId === activeBranchId);
-  const priceFor = (product: Product) => branchStockFor(product.id)?.sellingPrice ?? product.sellingPrice;
+  const priceFor = (product: Product) => {
+    const own = branchStockFor(product.id)?.sellingPrice;
+    const p = own != null && Number.isFinite(own) && own > 0 ? own : product.sellingPrice;
+    return Number.isFinite(p) ? p : 0;
+  };
   /** Price of one selling unit: the unit's own price if set, else the base price x its size. */
   const unitPrice = (product: Product, u: CartUnit) => {
     const own = (product.sellingUnits || []).find((x) => x.id === u.id)?.price;
-    return own != null && own > 0 ? own : Math.round(priceFor(product) * u.factor);
+    return own != null && Number.isFinite(own) && own > 0 ? own : Math.round(priceFor(product) * (Number.isFinite(u.factor) && u.factor > 0 ? u.factor : 1));
   };
   const baseUsed = (productId: string, exceptLine?: string) =>
     cart.reduce((n, i) => (i.product.id === productId && i.lineId !== exceptLine ? n + i.quantity * i.unit.factor : n), 0);
@@ -96,6 +102,8 @@ export const PointOfSale: React.FC = () => {
   const [payRef, setPayRef] = useState('');
   const [splits, setSplits] = useState<SplitPayment[]>([]);
   const [customQty, setCustomQty] = useState('');
+  const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
+  const [showMore, setShowMore] = useState(false);
   const [clientRef, setClientRef] = useState(() => crypto.randomUUID());
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -137,6 +145,8 @@ export const PointOfSale: React.FC = () => {
       : undefined;
 
     printReceipt({
+      format: settings.receiptFormat,
+      taxId: settings.taxId,
       businessName: settings.businessName,
       businessAddress: settings.businessAddress,
       businessPhone: settings.businessPhone,
@@ -272,6 +282,14 @@ export const PointOfSale: React.FC = () => {
   );
 
   const cartTotal = cartSubtotal - cartDiscount + cartVat;
+
+  /** Products sold by weight/volume or in several sizes open the big "How much?" screen; simple items add straight away. */
+  const openProduct = (product: Product) => {
+    const units = unitsOf(product);
+    const measured = ['kg', 'g', 'l', 'ml', 'm', 'cm'].includes((product.baseUnit || '').toLowerCase());
+    if (units.length > 1 || measured) setSheetProduct(product);
+    else addToCart(product, units[0], 1);
+  };
 
   const flash = (ok: boolean, message: string) => {
     setToast({ ok, message });
@@ -416,7 +434,23 @@ export const PointOfSale: React.FC = () => {
     if (product && product.isActive) {
       addToCart(product);
       setBarcodeInput('');
+      return;
     }
+    // Label printed by a weighing scale: the product code and the weight are inside the barcode.
+    const scale = parseScaleBarcode(barcode);
+    if (scale) {
+      const item = products.find((p) => p.isActive && (p.barcode === scale.plu || p.barcode === `2${scale.plu}`));
+      const q = item ? gramsToBaseQty(scale.grams, item.baseUnit || '') : null;
+      if (item && q && q > 0) {
+        const baseU = unitsOf(item).find((u) => u.factor === 1) || unitsOf(item)[0];
+        addToCart(item, baseU, q);
+        setBarcodeInput('');
+        return;
+      }
+      flash(false, item ? `${item.name} is not sold by weight. Set its unit to KG.` : 'Unknown scale label. Put the 6-digit product code in the product barcode field.');
+      return;
+    }
+    flash(false, 'Product not found for this barcode.');
   };
 
   const tenderedNow = (paymentMethod === 'credit' ? 0 : Math.max(0, Math.round(Number.isFinite(amountPaid) ? amountPaid : 0)));
@@ -639,7 +673,7 @@ export const PointOfSale: React.FC = () => {
               return (
                 <button
                   key={product.id}
-                  onClick={() => addToCart(product)}
+                  onClick={() => openProduct(product)}
                   className={`group relative flex flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-800 border-2 shadow-sm hover:shadow-lg active:scale-[0.97] transition-all text-left outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60 ${
                     inCart
                       ? 'border-emerald-500'
@@ -776,19 +810,19 @@ export const PointOfSale: React.FC = () => {
                       Discount −{formatCurrency(disc)}
                     </p>
                   )}
-                  {selected && (
-                    <div className="mt-2 flex lg:hidden items-center gap-2">
+                  {(
+                    <div className="mt-2 flex items-center gap-2">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           setPadBuffer('');
                           updateQuantity(item.lineId, -1);
                         }}
-                        className="w-11 h-11 flex items-center justify-center bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
+                        className="w-14 h-14 flex items-center justify-center bg-white dark:bg-slate-700 border-2 border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
                         title="Decrease by 1"
                         aria-label="Decrease quantity by 1"
                       >
-                        <Minus size={18} />
+                        <Minus size={26} />
                       </button>
                       <button
                         onClick={(e) => {
@@ -796,22 +830,22 @@ export const PointOfSale: React.FC = () => {
                           setPadBuffer('');
                           updateQuantity(item.lineId, 1);
                         }}
-                        className="w-11 h-11 flex items-center justify-center bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
+                        className="w-14 h-14 flex items-center justify-center bg-white dark:bg-slate-700 border-2 border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
                         title="Increase by 1"
                         aria-label="Increase quantity by 1"
                       >
-                        <Plus size={18} />
+                        <Plus size={26} />
                       </button>
-                      <span className="flex-1" />
+                      <span className="flex-1 text-center text-xl font-black tabular-nums">{formatQuantity(item.quantity)} {item.unit.label}</span>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           removeFromCart(item.lineId);
                         }}
-                        className="h-11 px-3 flex items-center gap-1.5 text-sm font-bold text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-red-300/60"
+                        className="h-14 px-4 flex items-center gap-1.5 text-base font-bold text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-red-300/60"
                         aria-label={`Remove ${item.product.name}`}
                       >
-                        <Trash2 size={16} /> Remove
+                        <Trash2 size={20} /> Remove
                       </button>
                     </div>
                   )}
@@ -872,8 +906,12 @@ export const PointOfSale: React.FC = () => {
             </select>
           </div>
 
+          <button type="button" onClick={() => setShowMore(!showMore)} className="w-full text-sm font-semibold text-slate-500 hover:text-slate-700 py-1">
+            {showMore ? 'Hide extra options ▲' : 'More options (keypad, discount) ▼'}
+          </button>
+
           {/* Selling units for the selected product: Quarter KG, Half KG ... Custom */}
-          {activeLine && (() => {
+          {showMore && activeLine && (() => {
             const units = unitsOf(activeLine.product);
             const baseUnit = units.find((u) => u.factor === 1) || units[0];
             if (units.length < 2 && !activeLine.product.baseUnit) return null;
@@ -917,7 +955,7 @@ export const PointOfSale: React.FC = () => {
           })()}
 
           {/* Keypad (tablet / desktop) */}
-          <div className="hidden lg:grid grid-cols-4 gap-2" role="group" aria-label="Quantity keypad">
+          <div className={`${showMore ? 'hidden lg:grid' : 'hidden'} grid-cols-4 gap-2`} role="group" aria-label="Quantity keypad">
             {['1', '2', '3'].map((k) => (
               <button key={k} onClick={() => pressKey(k)} disabled={!activeLine} className={keyDigit}>{k}</button>
             ))}
@@ -978,10 +1016,24 @@ export const PointOfSale: React.FC = () => {
             className="w-full h-16 [@media(max-height:860px)]:h-14 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] disabled:bg-slate-300 dark:disabled:bg-slate-600 disabled:text-slate-500 text-white text-xl font-black tracking-widest uppercase rounded-2xl shadow-lg shadow-emerald-600/25 disabled:shadow-none transition-all flex items-center justify-center gap-3 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
           >
             <CreditCard size={24} />
-            Payment
+            {cart.length ? `PAY ${formatCurrency(cartTotal)}` : 'Payment'}
           </button>
         </div>
       </div>
+
+      {sheetProduct && (
+        <QuantitySheet
+          product={sheetProduct}
+          units={unitsOf(sheetProduct)}
+          priceOf={(u) => unitPrice(sheetProduct, u)}
+          freeBase={settings.allowNegativeStock ? Infinity : getStock(sheetProduct.id) - baseUsed(sheetProduct.id)}
+          onClose={() => setSheetProduct(null)}
+          onAdd={(u, qty) => {
+            addToCart(sheetProduct, u, qty);
+            setSheetProduct(null);
+          }}
+        />
+      )}
 
       {/* Payment Modal */}
       {showPaymentModal && (

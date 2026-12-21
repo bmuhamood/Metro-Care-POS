@@ -10,6 +10,7 @@ export function generateInvoiceNumber(branchId: string): string {
 }
 
 export function formatCurrency(amount: number): string {
+  if (!Number.isFinite(amount)) amount = 0;
   return new Intl.NumberFormat('en-UG', {
     style: 'currency',
     currency: 'UGX',

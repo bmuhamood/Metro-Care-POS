@@ -1,6 +1,6 @@
-// Generates the JJ Fresh Chemicals client delivery report as:
-//   1) docs/JJF_CHEMICALS_POS_CLIENT_REPORT.docx  (Microsoft Word)
-//   2) docs/JJF_CHEMICALS_POS_CLIENT_REPORT.pdf   (PDF)
+// Generates the JJ Fresh client delivery report as:
+//   1) docs/JJF_POS_CLIENT_REPORT.docx  (Microsoft Word)
+//   2) docs/JJF_POS_CLIENT_REPORT.pdf   (PDF)
 // Run: node scripts/generate-client-report.mjs
 import { createRequire } from 'module';
 import fs from 'fs';
@@ -11,8 +11,8 @@ const docx = require('docx');
 const PDFDocument = require('pdfkit');
 
 const OUT_DIR = path.resolve('docs');
-const DOCX_PATH = path.join(OUT_DIR, 'JJF_CHEMICALS_POS_CLIENT_REPORT.docx');
-const PDF_PATH = path.join(OUT_DIR, 'JJCHEMICALS_POS_CLIENT_REPORT.pdf');
+const DOCX_PATH = path.join(OUT_DIR, 'JJF_POS_CLIENT_REPORT.docx');
+const PDF_PATH = path.join(OUT_DIR, 'JJF_POS_CLIENT_REPORT.pdf');
 
 const AGENCY = {
   name: 'Metro Care Digital Solutions Uganda',
@@ -41,7 +41,7 @@ const TRANSPARENCY = {
 };
 
 const OVERVIEW = [
-  ['Project', 'JJ Fresh Chemicals — Inventory & Point-of-Sale (POS) Management System'],
+  ['Project', 'JJ Fresh — Inventory & Point-of-Sale (POS) Management System'],
   ['Live URL', 'https://jj-fresh-checmicals.vercel.app'],
   ['Branches covered', 'Masindi & Iganga'],
   ['Platforms', 'Web (desktop, tablet & mobile) plus installable PWA (Add to Home Screen)'],
@@ -51,7 +51,7 @@ const OVERVIEW = [
 ];
 
 const EXEC_SUMMARY = [
-  'We have delivered a complete, cloud-connected Inventory and Point-of-Sale (POS) system for JJ Fresh Chemicals. The system manages sales, stock, suppliers, customers, credit accounts, expenses, branch transfers, staff users and reports across two branches (Masindi & Iganga) — all connected to a single central cloud database.',
+  'We have delivered a complete, cloud-connected Inventory and Point-of-Sale (POS) system for JJ Fresh. The system manages sales, stock, suppliers, customers, credit accounts, expenses, branch transfers, staff users and reports across two branches (Masindi & Iganga) — all connected to a single central cloud database.',
   'Previous versions stored data inside the browser only. We rebuilt the data layer so everything reads and writes to a central PostgreSQL database (Supabase). Both branches and every device now see the same live numbers at all times, and the app still works when the internet drops: any sale or change made offline is queued on the device and automatically synced to the cloud the moment the connection returns.',
   'A mobile application (Android & iOS) built with React Native is planned as the next phase. It will reuse this same cloud backend, so the store can operate from phones with offline support, quick barcode scanning and instant push notifications.',
 ];
@@ -121,7 +121,7 @@ const DEPLOYMENT = [
 /*  PDF GENERATOR                                                      */
 /* ------------------------------------------------------------------ */
 function buildPdf(outputPath) {
-  const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: 'JJ Fresh Chemicals - Client Delivery Report', Author: AGENCY.name } });
+  const doc = new PDFDocument({ size: 'A4', margin: 48, info: { Title: 'JJ Fresh - Client Delivery Report', Author: AGENCY.name } });
   const out = fs.createWriteStream(outputPath);
   doc.pipe(out);
 
@@ -242,7 +242,7 @@ function buildPdf(outputPath) {
   /* ------ Cover band ------ */
   doc.rect(0, 0, W, 118).fill(GREEN);
   doc.fillColor('white').font('Helvetica-Bold').fontSize(22).text('CLIENT DELIVERY REPORT', M, 24, { width: CW });
-  doc.font('Helvetica').fontSize(13).text('JJ Fresh Chemicals — Inventory & Point-of-Sale (POS) System', M, 56, { width: CW });
+  doc.font('Helvetica').fontSize(13).text('JJ Fresh — Inventory & Point-of-Sale (POS) System', M, 56, { width: CW });
   doc.font('Helvetica-Bold').fontSize(10.5).text(AGENCY.name, M, 82, { width: CW });
   doc.font('Helvetica').fontSize(9).fillColor('DFF7EC').text(AGENCY.email + '   |   ' + AGENCY.phone + '   |   ' + AGENCY.address, M, 98, { width: CW });
   y = 140;
@@ -398,7 +398,7 @@ function buildDocx(outputPath) {
 
   const children = [
     new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: 'CLIENT DELIVERY REPORT', bold: true, size: 40, color: GREEN })] }),
-    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: 'JJ Fresh Chemicals — Inventory & Point-of-Sale (POS) System', size: 24, color: SLATE })] }),
+    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: 'JJ Fresh — Inventory & Point-of-Sale (POS) System', size: 24, color: SLATE })] }),
     new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: AGENCY.name, bold: true, size: 22, color: SLATE })] }),
     new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: AGENCY.email + '  |  ' + AGENCY.phone + '  |  ' + AGENCY.address, size: 18, color: SLATE_MID })] }),
     new Paragraph({ children: [new PageBreak()] }),

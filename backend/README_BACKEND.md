@@ -1,4 +1,4 @@
-# JJ Fresh Chemicals Backend
+# JJ Fresh Backend
 
 This is a Django REST Framework backend for the POS and inventory system.
 

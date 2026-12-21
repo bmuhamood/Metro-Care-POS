@@ -121,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
               <div>
                 <h1 className="font-bold text-lg">{settings.businessName?.split(' ').slice(0, 2).join(' ') || 'Metro Care'}</h1>
-                <p className="text-xs text-slate-400">Chemicals POS</p>
+                <p className="text-xs text-slate-400">Point of Sale</p>
               </div>
             </div>
             <button

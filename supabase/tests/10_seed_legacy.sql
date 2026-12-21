@@ -1,7 +1,7 @@
 -- Legacy single-business data, shaped like the production JJ Fresh database (pre-tenant).
-insert into system_settings (id, business_name, business_phone, tax_rate) values ('settings-1','JJ Fresh Chemicals','0700000000',0);
+insert into system_settings (id, business_name, business_phone, tax_rate) values ('settings-1','JJ Fresh','0700000000',0);
 insert into branches (id,name,created_at) values ('branch-1','Masindi',now()),('branch-2','Iganga',now());
-insert into categories (id,name) values ('cat-1','Chemicals');
+insert into categories (id,name) values ('cat-1','General');
 insert into suppliers (id,name,created_at) values ('sup-1','Acme',now());
 insert into customers (id,name,created_at) values ('cus-1','Walk Joe',now());
 insert into products (id,name,sku,category_id,supplier_id,buying_price,selling_price,created_at) values
