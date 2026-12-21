@@ -38,7 +38,7 @@ export const normalizeLogin = (input: string): string => {
 };
 
 /** Mirrors SQL app.login_email(): synthetic, pre-confirmed address; no email is ever sent. */
-export const loginEmail = (input: string): string => `${normalizeLogin(input)}@login.metrocare.pos`;
+export const loginEmail = (input: string): string => `${normalizeLogin(input)}@login.metrocare.com`;
 
 export const getActiveTenantId = (): string | null => {
   if (active) return active;
