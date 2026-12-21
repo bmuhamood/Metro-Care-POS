@@ -22,6 +22,7 @@ import { formatCurrency, formatQuantity } from '../../data/seedData';
 import { reportError } from '../../utils/errorBus';
 import { Product, PaymentMethod, QuickSaleButton } from '../../types';
 import { QuantitySheet } from './QuantitySheet';
+import { PosGuide } from './PosGuide';
 import { printReceipt } from '../../utils/printReceipt';
 import { parseScaleBarcode, gramsToBaseQty } from '../../utils/scaleBarcode';
 import { can } from '../../utils/permissions';
@@ -104,6 +105,13 @@ export const PointOfSale: React.FC = () => {
   const [customQty, setCustomQty] = useState('');
   const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
   const [showMore, setShowMore] = useState(false);
+  const [showGuide, setShowGuide] = useState(() => {
+    try { return localStorage.getItem('pos-guide-seen') !== '1'; } catch { return false; }
+  });
+  const closeGuide = () => {
+    setShowGuide(false);
+    try { localStorage.setItem('pos-guide-seen', '1'); } catch { /* private mode: fine */ }
+  };
   const [clientRef, setClientRef] = useState(() => crypto.randomUUID());
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -737,11 +745,12 @@ export const PointOfSale: React.FC = () => {
       </div>
 
       {/* ───────── LEFT: order, keypad and payment ───────── */}
-      <div className="order-2 lg:order-1 lg:w-[30rem] xl:w-[36rem] 2xl:w-[42rem] lg:shrink-0 lg:min-h-0 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 flex flex-col">
+      <div className="order-2 lg:order-1 lg:w-[22rem] xl:w-[25rem] 2xl:w-[28rem] lg:shrink-0 lg:min-h-0 bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 flex flex-col">
         {/* Header */}
         <div className="px-4 pt-3 pb-2 flex items-center justify-between">
           <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             Current Order
+            <button type="button" onClick={() => setShowGuide(true)} aria-label="How to use the till" title="How to use the till" className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 text-sm font-black">?</button>
             <span className="text-sm font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
               {cart.length}
             </span>
@@ -781,21 +790,21 @@ export const PointOfSale: React.FC = () => {
                       selectLine(item.lineId);
                     }
                   }}
-                  className={`rounded-xl px-3 py-3 cursor-pointer border-2 transition-colors outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/50 ${
+                  className={`rounded-xl px-3 py-2 cursor-pointer border-2 transition-colors outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/50 ${
                     selected
                       ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20'
                       : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-700/40'
                   }`}
                 >
                   <div className="flex justify-between items-start gap-3">
-                    <p className="font-bold text-lg xl:text-xl leading-snug text-slate-900 dark:text-white">
+                    <p className="font-bold text-base leading-snug text-slate-900 dark:text-white">
                       {item.product.name}
                     </p>
-                    <p className="font-extrabold text-lg xl:text-xl tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
+                    <p className="font-extrabold text-base tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {formatCurrency(grossOf(item) - disc)}
                     </p>
                   </div>
-                  <div className="mt-1 flex items-center gap-2 text-base text-slate-600 dark:text-slate-300">
+                  <div className="mt-1 flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                     <span
                       className={`px-2 py-0.5 rounded-md border font-bold tabular-nums text-slate-900 dark:text-white bg-white dark:bg-slate-900 ${
                         selected && padMode === 'qty' ? 'border-emerald-500' : 'border-slate-300 dark:border-slate-600'
@@ -818,11 +827,11 @@ export const PointOfSale: React.FC = () => {
                           setPadBuffer('');
                           updateQuantity(item.lineId, -1);
                         }}
-                        className="w-14 h-14 flex items-center justify-center bg-white dark:bg-slate-700 border-2 border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
+                        className="w-11 h-11 flex items-center justify-center bg-white dark:bg-slate-700 border-2 border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
                         title="Decrease by 1"
                         aria-label="Decrease quantity by 1"
                       >
-                        <Minus size={26} />
+                        <Minus size={20} />
                       </button>
                       <button
                         onClick={(e) => {
@@ -830,22 +839,22 @@ export const PointOfSale: React.FC = () => {
                           setPadBuffer('');
                           updateQuantity(item.lineId, 1);
                         }}
-                        className="w-14 h-14 flex items-center justify-center bg-white dark:bg-slate-700 border-2 border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
+                        className="w-11 h-11 flex items-center justify-center bg-white dark:bg-slate-700 border-2 border-slate-300 dark:border-slate-600 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-600 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
                         title="Increase by 1"
                         aria-label="Increase quantity by 1"
                       >
-                        <Plus size={26} />
+                        <Plus size={20} />
                       </button>
-                      <span className="flex-1 text-center text-xl font-black tabular-nums">{formatQuantity(item.quantity)} {item.unit.label}</span>
+                      <span className="flex-1 text-center text-base font-black tabular-nums">{formatQuantity(item.quantity)} {item.unit.label}</span>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           removeFromCart(item.lineId);
                         }}
-                        className="h-14 px-4 flex items-center gap-1.5 text-base font-bold text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-red-300/60"
+                        className="h-11 px-3 flex items-center gap-1.5 text-sm font-bold text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 active:scale-95 outline-none focus-visible:ring-4 focus-visible:ring-red-300/60"
                         aria-label={`Remove ${item.product.name}`}
                       >
-                        <Trash2 size={20} /> Remove
+                        <Trash2 size={16} /> Remove
                       </button>
                     </div>
                   )}
@@ -1020,6 +1029,8 @@ export const PointOfSale: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {showGuide && <PosGuide onClose={closeGuide} />}
 
       {sheetProduct && (
         <QuantitySheet

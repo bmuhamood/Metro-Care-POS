@@ -21,6 +21,7 @@ q -f $M/0014_onboarding_subscriptions_platform.sql
 q -f $M/0015_exact_profit_and_report_summary.sql
 q -f $M/0016_unit_data_hygiene.sql
 q -f $M/0017_login_email_domain.sql
+q -f $M/0018_default_sizes_for_weight_products.sql
 q -c "select app.migrate_legacy_users('1234') as users_migrated"
 q -f 20_second_tenants.sql
 q -f ../cutover/0012_rls_cutover.sql

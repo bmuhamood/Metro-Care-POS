@@ -15,6 +15,7 @@ import { useStore } from '../../store/useStore';
 import { formatCurrency, snapQty } from '../../data/seedData';
 import { Product, ProductSellingUnit, ProductPurchaseUnit } from '../../types';
 import { UnitsEditor } from './UnitsEditor';
+import { ean13CheckDigit } from '../../utils/scaleBarcode';
 import { uploadProductImage, canSeeCosts } from '../../services/api';
 import { reportError } from '../../utils/errorBus';
 import { SearchBox, ViewToggle, ViewMode } from '../ui/Toolbar';
@@ -195,15 +196,15 @@ export const Products: React.FC = () => {
     return `SKU-${String(n).padStart(3, '0')}`;
   };
 
+  /** In-store EAN-13 (starts with 200 = reserved for shops). Real EAN-13 so any scanner and label printer accepts it. */
   const resolveFreeBarcode = () => {
-    const prefix = '6001234567';
     let n = 1;
-    while (
-      products.some((p) => p.barcode === `${prefix}${String(n).padStart(3, '0')}`)
-    ) {
-      n += 1;
-    }
-    return `${prefix}${String(n).padStart(3, '0')}`;
+    const make = (k: number) => {
+      const d12 = `200${String(k).padStart(9, '0')}`;
+      return `${d12}${ean13CheckDigit(d12)}`;
+    };
+    while (products.some((p) => p.barcode === make(n))) n += 1;
+    return make(n);
   };
 
   const handleImageUpload = async (file: File) => {
