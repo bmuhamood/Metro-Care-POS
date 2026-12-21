@@ -1,12 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { canSeeCosts } from '../../services/api';
-import { Search, Eye, Printer, Trash2, X } from 'lucide-react';
+import { Search, Eye, Printer, Trash2, X, Undo2 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, formatQuantity, monthKey, monthLabel } from '../../data/seedData';
 import { printReceipt } from '../../utils/printReceipt';
 import { ViewToggle, ViewMode } from '../ui/Toolbar';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { can } from '../../utils/permissions';
+import { ReturnSaleModal } from './ReturnSaleModal';
 
 export const SalesHistory: React.FC = () => {
   const { sales, branches, currentUser, products, customers, settings, getUserById, deleteSale } = useStore();
@@ -17,10 +18,16 @@ export const SalesHistory: React.FC = () => {
   const [selectedSale, setSelectedSale] = useState<any>(null);
   const [view, setView] = useState<ViewMode>('list');
   const [confirmDeleteSale, setConfirmDeleteSale] = useState<any>(null);
+  const [returnSaleTarget, setReturnSaleTarget] = useState<any>(null);
 
   const userBranchId = currentUser?.branchId;
   const isAdmin = currentUser?.role === 'admin';
   const canDeleteSale = can(currentUser, 'sales.delete');
+  // Returning stock to the shelf is the same trust level as voiding a sale.
+  const canReturnItems = canDeleteSale;
+
+  const hasReturnableItems = (sale: any) =>
+    !sale.isReturned && sale.items.some((it: any) => Number(it.quantity) - Number(it.returnedQty || 0) > 0.0001);
 
   const filteredSales = useMemo(() => {
     return sales
@@ -324,6 +331,15 @@ export const SalesHistory: React.FC = () => {
                     >
                       <Printer size={16} />
                     </button>
+                    {canReturnItems && hasReturnableItems(sale) && (
+                      <button
+                        onClick={() => setReturnSaleTarget(sale)}
+                        className="p-1.5 text-slate-400 hover:text-orange-500 hover:bg-orange-50 dark:hover:bg-orange-900/20 rounded-lg"
+                        title="Return item(s)"
+                      >
+                        <Undo2 size={16} />
+                      </button>
+                    )}
                     {canDeleteSale && (
                       <button
                         onClick={() => setConfirmDeleteSale(sale)}
@@ -441,6 +457,15 @@ export const SalesHistory: React.FC = () => {
                         >
                           <Printer size={16} />
                         </button>
+                        {canReturnItems && hasReturnableItems(sale) && (
+                          <button
+                            onClick={() => setReturnSaleTarget(sale)}
+                            title="Return item(s)"
+                            className="p-2 text-slate-400 hover:text-orange-500 hover:bg-orange-50 dark:hover:bg-orange-900/20 rounded-lg"
+                          >
+                            <Undo2 size={16} />
+                          </button>
+                        )}
                         {canDeleteSale && (
                           <button
                             onClick={() => setConfirmDeleteSale(sale)}
@@ -510,6 +535,9 @@ export const SalesHistory: React.FC = () => {
                       <div key={index} className="flex justify-between text-sm">
                         <span className="text-slate-600 dark:text-slate-400">
                           {product?.name} × {formatQuantity(item.quantity)}
+                          {item.returnedQty > 0 && (
+                            <span className="text-orange-500"> (returned {formatQuantity(item.returnedQty)})</span>
+                          )}
                         </span>
                         <span className="font-medium">{formatCurrency(item.total)}</span>
                       </div>
@@ -560,6 +588,15 @@ export const SalesHistory: React.FC = () => {
 
             {/* Modal Actions */}
             <div className="p-4 border-t border-slate-200 dark:border-slate-700 flex gap-3 sticky bottom-0 bg-white dark:bg-slate-800">
+              {canReturnItems && hasReturnableItems(selectedSale) && (
+                <button
+                  onClick={() => setReturnSaleTarget(selectedSale)}
+                  className="px-4 py-2.5 bg-orange-50 dark:bg-orange-900/20 text-orange-600 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-900/40 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-colors"
+                >
+                  <Undo2 size={16} />
+                  Return
+                </button>
+              )}
               {canDeleteSale && (
                 <button
                   onClick={() => setConfirmDeleteSale(selectedSale)}
@@ -599,6 +636,16 @@ export const SalesHistory: React.FC = () => {
           setSelectedSale(null);
         }}
       />
+
+      {returnSaleTarget && (
+        <ReturnSaleModal
+          sale={returnSaleTarget}
+          onClose={() => {
+            setReturnSaleTarget(null);
+            setSelectedSale(null);
+          }}
+        />
+      )}
     </div>
   );
 };

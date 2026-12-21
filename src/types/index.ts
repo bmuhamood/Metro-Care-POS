@@ -185,6 +185,7 @@ export interface SaleItem {
   baseQuantity?: number;   // quantity converted to the product's base unit (what stock is deducted in)
   baseUnit?: string;       // e.g. kg, piece
   conversionFactor?: number; // selected unit -> base unit
+  returnedQty?: number;    // how much of `quantity` has already been returned
 }
 
 export interface Sale {

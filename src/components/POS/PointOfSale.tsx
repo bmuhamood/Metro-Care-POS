@@ -45,7 +45,7 @@ const PAY_METHODS: { id: PaymentMethod; label: string }[] = [
   { id: 'airtel_money', label: 'Airtel Money' },
   { id: 'bank', label: 'Bank' },
   { id: 'card', label: 'Card' },
-  { id: 'credit', label: 'Credit' },
+  { id: 'credit', label: 'Credit (pay later)' },
 ];
 
 /** Units a product can be sold in. Falls back to a single base unit. */
@@ -930,12 +930,16 @@ export const PointOfSale: React.FC = () => {
         {/* Customer + keypad + payment */}
         <div className="px-4 pb-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 space-y-2">
           <div className="relative">
-            <UserRound size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-600" />
+            <UserRound size={20} className={`absolute left-3 top-1/2 -translate-y-1/2 ${paymentMethod === 'credit' && !selectedCustomer ? 'text-orange-500' : 'text-emerald-600'}`} />
             <select
               value={selectedCustomer}
               onChange={(e) => setSelectedCustomer(e.target.value)}
-              aria-label="Customer"
-              className="w-full h-10 pl-10 pr-3 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-base font-semibold text-emerald-700 dark:text-emerald-300 focus:ring-4 focus:ring-emerald-400/40 focus:border-emerald-500 outline-none"
+              aria-label="Customer — pick this first to sell on credit"
+              className={`w-full h-10 pl-10 pr-3 bg-white dark:bg-slate-700 border rounded-xl text-base font-semibold focus:ring-4 outline-none ${
+                paymentMethod === 'credit' && !selectedCustomer
+                  ? 'border-orange-400 text-orange-700 dark:text-orange-300 focus:ring-orange-400/40 focus:border-orange-500 animate-pulse'
+                  : 'border-slate-200 dark:border-slate-600 text-emerald-700 dark:text-emerald-300 focus:ring-emerald-400/40 focus:border-emerald-500'
+              }`}
             >
               <option value="">Walk-in Customer</option>
               {customers
@@ -946,6 +950,11 @@ export const PointOfSale: React.FC = () => {
                   </option>
                 ))}
             </select>
+            {paymentMethod === 'credit' && !selectedCustomer && (
+              <p className="mt-1 text-xs font-semibold text-orange-600 dark:text-orange-400">
+                Pick a customer here for the credit sale (not Walk-in)
+              </p>
+            )}
           </div>
 
           <button type="button" onClick={() => setShowMore(!showMore)} className="w-full text-sm font-semibold text-slate-500 hover:text-slate-700 py-1">

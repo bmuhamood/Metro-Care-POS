@@ -165,7 +165,7 @@ interface POSState {
   createSale: (input: Parameters<typeof api.createSale>[0]) => Promise<Sale & { change: number }>;
   /** Voids a sale: every unreturned line is returned to stock and the sale stays in history as returned. */
   deleteSale: (saleId: string) => Promise<void>;
-  returnSale: (saleId: string, reason: string, items: { productId: string; quantity: number; unitPrice: number }[]) => Promise<void>;
+  returnSale: (saleId: string, reason: string, items: { saleItemId: string; quantity: number }[]) => Promise<void>;
 
   // Notification Management
   markNotificationRead: (id: string) => void;
@@ -907,7 +907,7 @@ export const useStore = create<POSState>()((set, get) => ({
     if (!sale) return;
     try {
       const lines = returnItems.map((r) => {
-        const line = sale.items.find((si) => si.productId === r.productId);
+        const line = sale.items.find((si) => si.id === r.saleItemId);
         if (!line) throw new Error('That item is not on this sale.');
         return { saleItemId: line.id, qty: r.quantity };
       });

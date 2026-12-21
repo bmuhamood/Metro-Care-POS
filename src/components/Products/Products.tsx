@@ -109,6 +109,14 @@ export const Products: React.FC = () => {
     }
     return product.buyingPrice;
   };
+  // Profit per unit = selling price - buying price. Only ever shown to roles with costs.view.
+  const getProfitForBranch = (product: Product) => {
+    const price = getPriceForBranch(product);
+    const cost = getCostForBranch(product);
+    const profit = price - cost;
+    const margin = price > 0 ? (profit / price) * 100 : 0;
+    return { profit, margin };
+  };
   const getStockForBranch = (productId: string) => {
     if (currentUser?.branchId) {
       const stock = branchStocks.find(
@@ -356,6 +364,14 @@ export const Products: React.FC = () => {
                   {stock} units
                 </span>
               </div>
+              {showCosts && (() => {
+                const { profit, margin } = getProfitForBranch(product);
+                return (
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1">
+                    Profit {formatCurrency(profit)} ({margin.toFixed(0)}%)
+                  </p>
+                );
+              })()}
               {canManage && (
                 <div
                   className="flex items-center justify-end gap-2 mt-2 pt-2 border-t border-slate-100 dark:border-slate-700"
@@ -548,6 +564,14 @@ export const Products: React.FC = () => {
                           <p className="text-xs text-slate-500 whitespace-nowrap hidden sm:block">
                             Cost: {formatCurrency(getCostForBranch(product))}
                           </p>
+                          {showCosts && (() => {
+                            const { profit, margin } = getProfitForBranch(product);
+                            return (
+                              <p className="text-xs text-emerald-600 dark:text-emerald-400 whitespace-nowrap hidden sm:block">
+                                Profit: {formatCurrency(profit)} ({margin.toFixed(0)}%)
+                              </p>
+                            );
+                          })()}
                         </div>
                       </td>
                       <td className="px-3 md:px-4 py-4">
