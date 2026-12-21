@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "JJ Fresh POS",
+    "slug": "jj-fresh-pos",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.jjfresh.pos",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "JJ Fresh POS needs access to your photo library so you can attach product and logo images.",
+        "NSCameraUsageDescription": "JJ Fresh POS uses the camera to capture product and logo images."
+      }
+    },
+    "android": {
+      "package": "com.jjfresh.pos",
+      "permissions": [
+        "READ_MEDIA_IMAGES",
+        "READ_EXTERNAL_STORAGE",
+        "CAMERA"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#059669",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-image-picker",
+      "expo-sharing"
+    ]
+  }
+}

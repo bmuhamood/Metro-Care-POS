@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="JJ Fresh POS">
+  <rect width="512" height="512" rx="112" fill="#10b981"/>
+  <rect x="72" y="96" width="368" height="320" rx="48" fill="#0f172a" opacity="0.95"/>
+  <path d="M136 168h240v44H136zM136 238h112v44H136zM272 238h104v44H272zM136 308h240v44H136z" fill="#ffffff"/>
+  <circle cx="384" cy="384" r="56" fill="#34d399"/>
+  <path d="M360 384l18 18 34-42" fill="none" stroke="#0f172a" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="256" y="74" text-anchor="middle" font-family="Arial, sans-serif" font-size="42" font-weight="700" fill="#ffffff">JJ</text>
+</svg>

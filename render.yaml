@@ -1,0 +1,18 @@
+# The app runs entirely on Supabase (Auth + Postgres + Storage). The legacy Django backend and its
+# Postgres service were retired and are intentionally NOT deployed (see backend/DEPRECATED.md).
+services:
+  - type: web
+    name: metro-care-pos
+    runtime: static
+    buildCommand: npm install && NODE_OPTIONS=--max-old-space-size=4096 npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      # Publishable/anon key only. NEVER put the service-role key here.
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false

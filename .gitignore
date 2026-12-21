@@ -1,0 +1,13 @@
+node_modules
+dist
+.env
+.env.local
+.env.*.local
+.env.production
+Better A/
+android/
+android/.gradle
+android/.idea
+android/build
+android/app/build
+android/local.properties
