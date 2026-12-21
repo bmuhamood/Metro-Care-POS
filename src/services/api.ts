@@ -542,13 +542,19 @@ export const api = {
   /** Creates a sale. The server prices it, deducts stock, records payments and invoice number; safe to retry with the same clientRef. */
   async createSale(input: {
     branchId: string; customerId?: string; dueDate?: string; notes?: string; clientRef: string; payInFull?: boolean;
-    items: { productId: string; unitId?: string; qty: number; discount?: number }[];
+    items: { productId: string; unitId?: string; qty: number; discount?: number; unitPrice?: number }[];
     payments: { method: string; amount: number; reference?: string }[];
   }): Promise<Sale & { change: number; duplicate: boolean }> {
     const r = await api.rpc<any>('create_sale', { p: {
       tenant_id: getActiveTenantId(), branch_id: input.branchId, client_ref: input.clientRef, customer_id: input.customerId || null,
       due_date: input.dueDate || null, notes: input.notes || null, pay_in_full: !!input.payInFull,
-      items: input.items.map((i) => ({ product_id: i.productId, unit_id: i.unitId || null, qty: i.qty, discount: i.discount || 0 })),
+      items: input.items.map((i) => ({
+        product_id: i.productId,
+        unit_id: i.unitId || null,
+        qty: i.qty,
+        discount: i.discount || 0,
+        ...(i.unitPrice != null ? { unit_price: i.unitPrice } : {}),
+      })),
       payments: input.payments.filter((x) => x.amount > 0).map((x) => ({ method: x.method, amount: x.amount, reference: x.reference || null })),
     } });
     return { ...r, items: (r.items || []).map((i: any) => ({ ...i })), profit: 0, change: Number(r.change || 0), duplicate: !!r.duplicate } as Sale & { change: number; duplicate: boolean };

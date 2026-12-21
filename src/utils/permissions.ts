@@ -14,6 +14,7 @@ export type Permission =
   | 'stock.approve'
   | 'sales.delete'
   | 'sales.discount'
+  | 'sales.custom_price'
   | 'sales.credit'
   | 'costs.view'
   | 'credit.manage'
@@ -39,6 +40,7 @@ export const PERMISSIONS: { value: Permission; label: string; group: string }[] 
   { value: 'stock.approve', label: 'Approve / reject stock requests (HQ)', group: 'Stock' },
   { value: 'sales.delete', label: 'Delete / return sales (restores stock)', group: 'Sales' },
   { value: 'sales.discount', label: 'Give discounts at the till', group: 'Sales' },
+  { value: 'sales.custom_price', label: 'Negotiate / change price at the till', group: 'Sales' },
   { value: 'sales.credit', label: 'Sell on credit', group: 'Sales' },
   { value: 'costs.view', label: 'See buying prices, margins & profit', group: 'Finance' },
   { value: 'credit.manage', label: 'Credit sales, repayments & cash credits', group: 'Finance' },

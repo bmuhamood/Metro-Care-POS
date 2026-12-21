@@ -34,7 +34,8 @@ interface CartItem {
   unit: CartUnit;
   quantity: number;        // in the selected selling unit
   discount: number;
-  unitPrice: number;       // price of ONE selling unit (preview only: the server prices the sale)
+  unitPrice: number;       // price of ONE selling unit (sent to server when negotiated)
+  catalogPrice?: number;   // original catalog price when unitPrice was overridden
 }
 interface SplitPayment { method: PaymentMethod; amount: number; reference: string }
 
@@ -125,10 +126,14 @@ export const PointOfSale: React.FC = () => {
 
   // Keypad state: which cart line is selected and what is being typed
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
-  const [padMode, setPadMode] = useState<'qty' | 'disc'>('qty');
+  const [padMode, setPadMode] = useState<'qty' | 'disc' | 'price'>('qty');
   const [padBuffer, setPadBuffer] = useState('');
-  // Discounts are only allowed for users who can manage settings (admins by default)
+  // Discounts / custom prices are permission-gated (admins always allowed)
   const canDiscount = can(currentUser, 'sales.discount') || can(currentUser, 'settings.manage');
+  const canCustomPrice =
+    can(currentUser, 'sales.custom_price') ||
+    can(currentUser, 'sales.discount') ||
+    can(currentUser, 'settings.manage');
 
   // Quick sale buttons visible at the active branch
   const visibleQuickButtons = quickSaleButtons.filter(
@@ -390,7 +395,24 @@ export const PointOfSale: React.FC = () => {
     );
   };
 
-  // On-screen keypad: digits replace the value of the selected line (Qty or Discount in UGX)
+  const setLinePrice = (lineId: string, price: number) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.lineId !== lineId) return item;
+        const catalog = item.catalogPrice ?? item.unitPrice;
+        const next = Math.max(0, Math.round(price));
+        return {
+          ...item,
+          catalogPrice: catalog,
+          unitPrice: next,
+          // Keep discount within the new gross
+          discount: Math.min(item.discount, Math.round(next * item.quantity)),
+        };
+      })
+    );
+  };
+
+  // On-screen keypad: digits replace the value of the selected line (Qty, Discount, or Price)
   const pressKey = (key: string) => {
     if (!activeLine) return;
     const id = activeLine.lineId;
@@ -398,18 +420,20 @@ export const PointOfSale: React.FC = () => {
     if (key === 'back') {
       if (padBuffer === '') {
         if (padMode === 'disc') setLineDiscount(id, 0);
+        if (padMode === 'price' && activeLine.catalogPrice != null) setLinePrice(id, activeLine.catalogPrice);
         return;
       }
       const next = padBuffer.slice(0, -1);
       setPadBuffer(next);
       if (padMode === 'disc') setLineDiscount(id, next === '' ? 0 : parseFloat(next) || 0);
+      else if (padMode === 'price') setLinePrice(id, next === '' ? 0 : parseFloat(next) || 0);
       else if (next !== '' && parseFloat(next) > 0) setQuantityDirectly(id, next);
       return;
     }
 
     let next = padBuffer;
     if (key === '.') {
-      if (padMode === 'disc' || next.includes('.')) return; // discounts are whole shillings
+      if (padMode === 'disc' || padMode === 'price' || next.includes('.')) return; // whole shillings
       next = next === '' ? '0.' : next + '.';
     } else {
       if (next === '0') next = key;
@@ -421,6 +445,7 @@ export const PointOfSale: React.FC = () => {
     setPadBuffer(next);
     const num = parseFloat(next);
     if (padMode === 'disc') setLineDiscount(id, num || 0);
+    else if (padMode === 'price') setLinePrice(id, num || 0);
     else if (num > 0) setQuantityDirectly(id, next);
   };
 
@@ -428,6 +453,7 @@ export const PointOfSale: React.FC = () => {
     if (!activeLine) return;
     setPadBuffer('');
     if (padMode === 'disc') setLineDiscount(activeLine.lineId, 0);
+    else if (padMode === 'price' && activeLine.catalogPrice != null) setLinePrice(activeLine.lineId, activeLine.catalogPrice);
     else setQuantityDirectly(activeLine.lineId, '1');
   };
 
@@ -519,6 +545,8 @@ export const PointOfSale: React.FC = () => {
           unitId: item.unit.id === 'base' ? undefined : item.unit.id,
           qty: item.quantity,
           discount: discOf(item),
+          // Always send unitPrice so negotiated prices persist; server still validates permission
+          unitPrice: item.unitPrice,
         })),
         payments: payments.map((x) => ({ method: x.method, amount: x.amount, reference: x.reference })),
       });
@@ -812,7 +840,12 @@ export const PointOfSale: React.FC = () => {
                     >
                       {formatQuantity(item.quantity)}
                     </span>
-                    <span>{item.unit.label} × {formatCurrency(item.unitPrice)}</span>
+                    <span>
+                      {item.unit.label} × {formatCurrency(item.unitPrice)}
+                      {item.catalogPrice != null && item.catalogPrice !== item.unitPrice && (
+                        <span className="ml-1 text-amber-600 dark:text-amber-400 text-xs font-semibold">(negotiated)</span>
+                      )}
+                    </span>
                   </div>
                   {disc > 0 && (
                     <p className="mt-0.5 text-sm italic text-red-600 dark:text-red-400">
@@ -990,16 +1023,16 @@ export const PointOfSale: React.FC = () => {
               <button key={k} onClick={() => pressKey(k)} disabled={!activeLine} className={keyDigit}>{k}</button>
             ))}
             <button
-              onClick={() => activeLine && removeFromCart(activeLine.lineId)}
-              disabled={!activeLine}
-              aria-label="Remove selected item"
-              className={`${keyBase} bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40`}
+              onClick={() => { setPadMode('price'); setPadBuffer(''); }}
+              disabled={!activeLine || !canCustomPrice}
+              title={canCustomPrice ? 'Set negotiated unit price (UGX)' : 'Custom price needs permission'}
+              className={`${keyMode(padMode === 'price', 'amber')} text-sm`}
             >
-              <Trash2 size={20} />
+              Price
             </button>
             <button
               onClick={() => pressKey('.')}
-              disabled={!activeLine || padMode === 'disc'}
+              disabled={!activeLine || padMode === 'disc' || padMode === 'price'}
               className={keyDigit}
             >
               .
@@ -1384,20 +1417,56 @@ export const PointOfSale: React.FC = () => {
                   Show change to give customer on receipt
                 </label>
               )}
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
               <button
                 onClick={() => handlePrintLastSale()}
-                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-colors"
+                className="flex-1 min-w-[7rem] py-2 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-colors"
               >
                 <Printer size={16} />
                 Print
               </button>
               <button
                 onClick={() => {
+                  if (!lastSale) return;
+                  const customer = lastSale.customerId
+                    ? customers.find((c) => c.id === lastSale.customerId)
+                    : undefined;
+                  const phoneRaw = customer?.phone && customer.phone !== 'N/A' ? customer.phone : '';
+                  const digits = phoneRaw.replace(/\D/g, '');
+                  // Uganda default: if local 07... convert to 2567...
+                  let wa = digits;
+                  if (wa.startsWith('0') && wa.length === 10) wa = '256' + wa.slice(1);
+                  const lines = [
+                    `*${settings.businessName || 'Receipt'}*`,
+                    `Invoice: ${lastSale.invoiceNumber}`,
+                    `Date: ${new Date(lastSale.createdAt).toLocaleString()}`,
+                    '',
+                    ...lastSale.items.map((item: any) => {
+                      const product = products.find((p) => p.id === item.productId);
+                      return `• ${product?.name || 'Item'} ${formatQuantity(item.quantity)} ${item.unitLabel || ''} x ${formatCurrency(item.unitPrice)} = ${formatCurrency(item.total)}`;
+                    }),
+                    '',
+                    `Total: ${formatCurrency(lastSale.totalAmount)}`,
+                    `Paid: ${formatCurrency(lastSale.amountPaid)}`,
+                    lastSale.balance < 0 ? `Balance due: ${formatCurrency(-lastSale.balance)}` : '',
+                    '',
+                    settings.receiptFooter || 'Thank you!',
+                  ].filter(Boolean).join('\n');
+                  const url = wa
+                    ? `https://wa.me/${wa}?text=${encodeURIComponent(lines)}`
+                    : `https://wa.me/?text=${encodeURIComponent(lines)}`;
+                  window.open(url, '_blank', 'noopener,noreferrer');
+                }}
+                className="flex-1 min-w-[7rem] py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-colors"
+              >
+                WhatsApp
+              </button>
+              <button
+                onClick={() => {
                   setShowReceiptModal(false);
                   setLastSale(null);
                 }}
-                className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-colors"
+                className="flex-1 min-w-[7rem] py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg flex items-center justify-center gap-2 text-sm font-medium transition-colors"
               >
                 <Check size={16} />
                 Done
