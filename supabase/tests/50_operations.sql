@@ -134,7 +134,9 @@ begin
      (select (pb.profit - sp.profit)::text from pb, sale_profits sp where sp.tenant_id = biz and sp.sale_id = s1->>'id'));
   perform test.chk('item cost snapshot exists', (select count(*) from sale_item_costs where sale_item_id = item_half) = 1);
   perform test.act('0700000000');
-  rep_ := public.report_summary(biz, current_date - 1, current_date, null);
+  -- Use the business's own calendar day (Africa/Kampala), not the test session's,
+  -- so this doesn't flake for ~3 hours a day around the UTC/Kampala day boundary.
+  rep_ := public.report_summary(biz, ((now() at time zone 'Africa/Kampala')::date) - 1, (now() at time zone 'Africa/Kampala')::date, null);
   perform test.chk('return: report_summary net = gross - refunds, profit visible to owner, top products present',
      (rep_->>'netSales')::numeric = (rep_->>'grossSales')::numeric - (rep_->>'refunds')::numeric and (rep_->>'refunds')::numeric = 1750
      and rep_->'profit' <> 'null'::jsonb and jsonb_array_length(rep_->'topProducts') >= 1, rep_::text);
