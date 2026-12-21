@@ -41,6 +41,15 @@ const TYPE_META: Record<CashCreditType, { label: string; badge: string }> = {
   },
 };
 
+const DEFAULT_TYPE_META = {
+  label: 'Unknown',
+  badge: 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300',
+};
+
+function getTypeMeta(type: string | undefined) {
+  return (type && TYPE_META[type as CashCreditType]) || DEFAULT_TYPE_META;
+}
+
 export const CashCredits: React.FC = () => {
   const {
     cashCredits,
@@ -181,7 +190,7 @@ export const CashCredits: React.FC = () => {
       id: `log-${Date.now()}`,
       action: 'stock_adjusted',
       module: 'cash',
-      description: `Cash credit ${credit.reference} of ${formatCurrency(amount)} issued to ${credit.recipientName} (${TYPE_META[credit.type].label})`,
+      description: `Cash credit ${credit.reference} of ${formatCurrency(amount)} issued to ${credit.recipientName} (${getTypeMeta(credit.type).label})`,
       userId: currentUser?.id || '',
       branchId: credit.branchId,
       createdAt: now,
@@ -372,7 +381,7 @@ export const CashCredits: React.FC = () => {
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {filtered.map((cc) => {
                   const branch = branches.find((b) => b.id === cc.branchId);
-                  const meta = TYPE_META[cc.type];
+                  const meta = getTypeMeta(cc.type);
                   return (
                     <tr key={cc.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
                       <td className="px-3 md:px-4 py-3 font-medium text-slate-800 dark:text-white">{cc.reference}</td>
@@ -439,7 +448,7 @@ export const CashCredits: React.FC = () => {
         )}
         {filtered.map((cc) => {
           const branch = branches.find((b) => b.id === cc.branchId);
-          const meta = TYPE_META[cc.type];
+          const meta = getTypeMeta(cc.type);
           return (
             <div
               key={cc.id}
