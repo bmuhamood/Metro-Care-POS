@@ -315,7 +315,34 @@ export const PointOfSale: React.FC = () => {
     window.setTimeout(() => setToast(null), 3500);
   };
 
-  const addToCart = (product: Product, unit?: CartUnit, qty = 1) => {
+  // Short beep so the cashier gets confirmation without looking at the screen.
+  // Runs on a user gesture (scan/add click) so browsers allow audio.
+  const playScanSound = (ok: boolean) => {
+    try {
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate(ok ? 60 : [40, 40, 40]);
+    } catch { /* unsupported */ }
+    try {
+      const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const gain = ctx.createGain();
+      gain.connect(ctx.destination);
+      gain.gain.value = 0.07;
+      const beep = (freq: number, start: number, dur: number) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        osc.connect(gain);
+        osc.start(ctx.currentTime + start);
+        osc.stop(ctx.currentTime + start + dur);
+      };
+      if (ok) { beep(880, 0, 0.08); beep(1320, 0.1, 0.1); }
+      else { beep(220, 0, 0.18); }
+      window.setTimeout(() => { ctx.close().catch(() => {}); }, 500);
+    } catch { /* audio blocked */ }
+  };
+
+  const addToCart = (product: Product, unit?: CartUnit, qty = 1): boolean => {
     const u = unit || unitsOf(product).find((x) => x.isDefault) || unitsOf(product)[0];
     const lineId = `${product.id}:${u.id}`;
     setSelectedLineId(lineId);
@@ -324,13 +351,14 @@ export const PointOfSale: React.FC = () => {
     const free = getStock(product.id) - baseUsed(product.id);
     if (!settings.allowNegativeStock && qty * u.factor > free + 1e-9) {
       flash(false, `Only ${formatQuantity(Math.max(0, free))} ${product.baseUnit || ''} of ${product.name} left.`);
-      return;
+      return false;
     }
     setCart((prev) => {
       const ex = prev.find((i) => i.lineId === lineId);
       if (ex) return prev.map((i) => (i.lineId === lineId ? { ...i, quantity: parseFloat((i.quantity + qty).toFixed(4)) } : i));
       return [...prev, { lineId, product, unit: u, quantity: qty, discount: 0, unitPrice: unitPrice(product, u) }];
     });
+    return true;
   };
 
   const updateQuantity = (lineId: string, delta: number) => {
@@ -483,7 +511,8 @@ export const PointOfSale: React.FC = () => {
 
   const handleBarcodeScan = async (barcode: string) => {
     const code = barcode.trim();
-    // 1) Package barcodes first — a carton or 500ml bottle can each have its own code
+    if (!code) return;
+    // 1) Package barcodes first - a carton or 500ml bottle can each have its own code
     //    mapped to the right selling unit (and therefore the right stock conversion).
     let hit = packageBarcodes.find((pb) => pb.barcode === code);
     if (!hit) {
@@ -498,7 +527,9 @@ export const PointOfSale: React.FC = () => {
           || units.find((u) => hit.unitLabel && u.label.toLowerCase() === hit.unitLabel.toLowerCase())
           || units.find((u) => u.isDefault)
           || units[0];
-        addToCart(product, unit);
+        const added = addToCart(product, unit);
+        if (added) { playScanSound(true); flash(true, `${product.name} (${unit.label}) added.`); }
+        else playScanSound(false);
         setBarcodeInput('');
         return;
       }
@@ -506,7 +537,9 @@ export const PointOfSale: React.FC = () => {
     // 2) Primary/simple barcode on the product itself
     const product = products.find((p) => p.barcode === code);
     if (product && product.isActive) {
-      addToCart(product);
+      const added = addToCart(product);
+      if (added) { playScanSound(true); flash(true, `${product.name} added.`); }
+      else playScanSound(false);
       setBarcodeInput('');
       return;
     }
@@ -517,13 +550,17 @@ export const PointOfSale: React.FC = () => {
       const q = item ? gramsToBaseQty(scale.grams, item.baseUnit || '') : null;
       if (item && q && q > 0) {
         const baseU = unitsOf(item).find((u) => u.factor === 1) || unitsOf(item)[0];
-        addToCart(item, baseU, q);
+        const added = addToCart(item, baseU, q);
+        if (added) { playScanSound(true); flash(true, `${item.name} ${formatQuantity(q)} ${item.baseUnit || ''} added.`); }
+        else playScanSound(false);
         setBarcodeInput('');
         return;
       }
+      playScanSound(false);
       flash(false, item ? `${item.name} is not sold by weight. Set its unit to KG.` : 'Unknown scale label. Put the 6-digit product code in the product barcode field.');
       return;
     }
+    playScanSound(false);
     flash(false, `No product matches ${barcode}. Add it in Products with this barcode, then scan again.`);
   };
 

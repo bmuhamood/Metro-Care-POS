@@ -24,10 +24,12 @@ const COOLDOWN_MS = 1200;
 interface Props {
   onDetected: (barcode: string) => void;
   onClose: () => void;
+  /** Play the built-in beep/vibration when a code is detected (default true). Set false when the caller plays its own success sound. */
+  playSound?: boolean;
 }
 
 /** Shared direct camera scanner for desktop webcams and Android/iPhone rear cameras. */
-export const BarcodeScannerModal: React.FC<Props> = ({ onDetected, onClose }) => {
+export const BarcodeScannerModal: React.FC<Props> = ({ onDetected, onClose, playSound = true }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const readerRef = useRef<BrowserMultiFormatReader | null>(null);
@@ -55,6 +57,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({ onDetected, onClose }) =>
   const feedback = useCallback((value: string) => {
     setLastValue(value);
     setStatus(`Scanned ${value}`);
+    if (!playSound) return;
     try {
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate(50);
     } catch { /* unsupported */ }
@@ -74,7 +77,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({ onDetected, onClose }) =>
         osc.onended = () => { ctx.close().catch(() => {}); };
       }
     } catch { /* audio blocked until interaction */ }
-  }, []);
+  }, [playSound]);
 
   const startCamera = useCallback(async (preferredId?: string) => {
     stopCamera();
