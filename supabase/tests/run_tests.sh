@@ -22,6 +22,8 @@ q -f $M/0015_exact_profit_and_report_summary.sql
 q -f $M/0016_unit_data_hygiene.sql
 q -f $M/0017_login_email_domain.sql
 q -f $M/0018_default_sizes_for_weight_products.sql
+q -f $M/0019_custom_unit_price.sql
+q -f $M/0020_product_barcodes.sql
 q -c "select app.migrate_legacy_users('1234') as users_migrated"
 q -f 20_second_tenants.sql
 q -f ../cutover/0012_rls_cutover.sql
@@ -29,5 +31,6 @@ q -t -A -F ' | ' -f 30_tests.sql
 q -t -A -F " | " -f 40_admin_script.sql
 q -t -A -F " | " -f 50_operations.sql
 q -t -A -F " | " -f 55_units_hygiene.sql
+q -t -A -F " | " -f 56_product_barcodes.sql
 q -t -A -F " | " -f 70_platform.sql
 DB=$DB ./60_concurrency.sh

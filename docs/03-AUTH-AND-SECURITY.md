@@ -28,6 +28,16 @@
 6. Only then run `0012_rls_cutover.sql`. Old app versions stop working at that moment. If something breaks, run the rollback script.
 7. Later: drop the legacy `password_hash` / security columns.
 
+## If you ever need to re-run `0012_rls_cutover.sql`
+Its policy-generator loop **drops every existing RLS policy** on every table not in its exclusion
+list, then recreates policies only for the tables it explicitly calls `app.rls_table(...)` for.
+Any table added by a migration numbered **after** 0012 that writes its own policies (e.g.
+`product_costs`, `sale_profits`, `sale_item_costs`, `product_barcodes`) must be added to that
+exclusion list, or a second run of the cutover silently leaves it with RLS enabled and **no**
+policies — which means nobody, including the owner, can read or write it. This has already
+bitten `sale_item_costs` once (fixed in the exclusion list); check it again whenever you add a
+new table with hand-written policies.
+
 ## Known gaps (be honest with your clients)
 - **Not yet tested against real Supabase/GoTrue.** The DB logic was tested on a local Postgres with a stub of the `auth` schema. Direct inserts into `auth.users`/`auth.identities` (in `app.create_auth_user`) must be verified on staging.
 - Cashiers can still read `products.buying_price` (column-level cost secrecy is planned).

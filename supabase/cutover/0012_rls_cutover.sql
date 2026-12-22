@@ -30,7 +30,10 @@ declare r record;
 begin
   -- tables created by 0013 carry their own (already correct) policies
   for r in select schemaname, tablename, policyname from pg_policies where schemaname = 'public'
-           and tablename not in ('product_costs','sale_profits','sale_payments','platform_settings','subscription_requests') loop
+           -- tables added after this cutover was first written carry their own (already correct)
+           -- policies too; add any new self-policed table here so a later cutover run never wipes it.
+           and tablename not in ('product_costs','sale_profits','sale_payments','platform_settings','subscription_requests',
+                                  'sale_item_costs','product_barcodes') loop
     execute format('drop policy %I on %I.%I', r.policyname, r.schemaname, r.tablename);
   end loop;
 end $$;
