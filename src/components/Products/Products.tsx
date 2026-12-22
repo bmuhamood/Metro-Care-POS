@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, lazy, Suspense } from 'react';
 import {
   Plus,
   Edit2,
@@ -10,6 +10,7 @@ import {
   Package as PackageIcon,
   CheckCircle2,
   Trash2,
+  Camera,
 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, snapQty } from '../../data/seedData';
@@ -23,6 +24,8 @@ import { ProductThumb } from '../ui/ProductThumb';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { ProductDetails } from './ProductDetails';
 import { can } from '../../utils/permissions';
+
+const BarcodeScannerModal = lazy(() => import('../POS/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })));
 
 export const Products: React.FC = () => {
   const {
@@ -51,6 +54,7 @@ export const Products: React.FC = () => {
   const [confirmActivateId, setConfirmActivateId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
+  const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [branchPrices, setBranchPrices] = useState<Record<string, { selling: string; buying: string }>>({});
 
@@ -733,14 +737,26 @@ export const Products: React.FC = () => {
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Barcode
                   </label>
-                  <input
-                    type="text"
-                    value={formData.barcode}
-                    onChange={(e) =>
-                      setFormData({ ...formData, barcode: e.target.value })
-                    }
-                    className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={formData.barcode}
+                      onChange={(e) =>
+                        setFormData({ ...formData, barcode: e.target.value })
+                      }
+                      placeholder="Scan with camera, USB reader, or type…"
+                      className="flex-1 min-w-0 px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowBarcodeScanner(true)}
+                      title="Scan barcode with camera"
+                      aria-label="Scan barcode with camera"
+                      className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 text-sm font-semibold shrink-0"
+                    >
+                      <Camera size={16} /> Scan
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -1048,6 +1064,21 @@ export const Products: React.FC = () => {
           setConfirmActivateId(null);
         }}
       />
+
+      {showBarcodeScanner && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            onDetected={(code) => {
+              const value = code.trim();
+              setFormData((prev) => ({ ...prev, barcode: value }));
+              const collision = products.some((p) => p.id !== editingProduct?.id && p.barcode === value);
+              setFormError(collision ? `Barcode "${value}" is already used by another product. Use a different barcode.` : '');
+              setShowBarcodeScanner(false);
+            }}
+            onClose={() => setShowBarcodeScanner(false)}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         isOpen={confirmDeleteId !== null}
