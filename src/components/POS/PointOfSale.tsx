@@ -125,6 +125,7 @@ export const PointOfSale: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; message: string } | null>(null);
   const [showChangeOnReceipt, setShowChangeOnReceipt] = useState(true);
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Keypad state: which cart line is selected and what is being typed
@@ -556,6 +557,8 @@ export const PointOfSale: React.FC = () => {
 
       // Receipts show money handed over, and a negative balance means the customer still owes.
       setLastSale({ ...sale, amountPaid: sale.amountPaid + sale.change, balance: sale.change > 0 ? sale.change : -sale.balance });
+      const buyer = selectedCustomer ? customers.find((c) => c.id === selectedCustomer) : undefined;
+      setWhatsappNumber(buyer?.phone && buyer.phone !== 'N/A' ? buyer.phone : '');
       setShowPaymentModal(false);
       setShowReceiptModal(true);
       setCart([]);
@@ -1448,6 +1451,17 @@ export const PointOfSale: React.FC = () => {
                   Show change to give customer on receipt
                 </label>
               )}
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                <span className="whitespace-nowrap font-medium">WhatsApp no.</span>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
+                  placeholder="07XX XXX XXX (optional)"
+                  className="flex-1 h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:border-green-500"
+                />
+              </label>
               <div className="flex flex-wrap gap-3">
               <button
                 onClick={() => handlePrintLastSale()}
@@ -1459,11 +1473,7 @@ export const PointOfSale: React.FC = () => {
               <button
                 onClick={() => {
                   if (!lastSale) return;
-                  const customer = lastSale.customerId
-                    ? customers.find((c) => c.id === lastSale.customerId)
-                    : undefined;
-                  const phoneRaw = customer?.phone && customer.phone !== 'N/A' ? customer.phone : '';
-                  const digits = phoneRaw.replace(/\D/g, '');
+                  const digits = whatsappNumber.replace(/\D/g, '');
                   // Uganda default: if local 07... convert to 2567...
                   let wa = digits;
                   if (wa.startsWith('0') && wa.length === 10) wa = '256' + wa.slice(1);
@@ -1483,7 +1493,7 @@ export const PointOfSale: React.FC = () => {
                     '',
                     settings.receiptFooter || 'Thank you!',
                   ].filter(Boolean).join('\n');
-                  const url = wa
+                  const url = wa.length >= 9
                     ? `https://wa.me/${wa}?text=${encodeURIComponent(lines)}`
                     : `https://wa.me/?text=${encodeURIComponent(lines)}`;
                   window.open(url, '_blank', 'noopener,noreferrer');
