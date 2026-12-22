@@ -144,9 +144,9 @@ language sql immutable as $$
   select case r
     when 'owner' then array['*']
     when 'admin' then array['*']
-    when 'branch_manager' then array['products.manage','customers.manage','suppliers.manage','expenses.manage','stock.manage','stock.transfer','credit.manage','reports.view','sales.delete','sales.discount','sales.custom_price']
-    when 'supervisor' then array['customers.manage','credit.manage','reports.view','sales.discount','sales.custom_price']
-    when 'inventory_manager' then array['products.manage','categories.manage','suppliers.manage','stock.manage','stock.transfer']
-    when 'accountant' then array['expenses.manage','capital.manage','credit.manage','reports.view','audit.view']
+    when 'branch_manager' then array['products.manage','customers.manage','suppliers.manage','expenses.manage','stock.manage','stock.transfer','credit.manage','reports.view','sales.delete','costs.view','sales.discount','sales.credit','sales.custom_price']
+    when 'supervisor' then array['customers.manage','credit.manage','reports.view','sales.discount','sales.credit','sales.custom_price']
+    when 'inventory_manager' then array['products.manage','categories.manage','suppliers.manage','stock.manage','stock.transfer','costs.view']
+    when 'accountant' then array['expenses.manage','capital.manage','credit.manage','reports.view','audit.view','costs.view']
     else array[]::text[]
   end $$;
