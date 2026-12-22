@@ -12,6 +12,7 @@ import type {
   Expense,
   Notification,
   Product,
+  ProductBarcode,
   QuickSaleButton,
   Sale,
   StockAddition,
@@ -705,5 +706,46 @@ export const api = {
 
   async deleteQuickSaleButton(id: string) {
     await runOps([{ id: opId(), mode: 'delete', table: 'quick_sale_buttons', column: 'id', value: id }]);
+  },
+
+  // --- Package / multi-barcode support (product_barcodes, migration 0020) ---
+  async listProductBarcodes(): Promise<ProductBarcode[]> {
+    const tid = getActiveTenantId();
+    if (!tid) return [];
+    const { data, error } = await supabase.from('product_barcodes').select('*').eq('tenant_id', tid);
+    if (error) throw error;
+    return (data || []).map((r: any) => ({
+      id: String(r.id),
+      tenantId: String(r.tenant_id),
+      productId: String(r.product_id),
+      barcode: String(r.barcode),
+      symbology: String(r.symbology || 'code128'),
+      unitId: r.unit_id ? String(r.unit_id) : undefined,
+      unitLabel: r.unit_label ? String(r.unit_label) : undefined,
+      isPrimary: !!r.is_primary,
+      createdAt: String(r.created_at || ''),
+    }));
+  },
+
+  async addProductBarcode(input: {
+    productId: string; barcode: string; unitId?: string; unitLabel?: string; isPrimary?: boolean;
+  }): Promise<void> {
+    const tid = getActiveTenantId();
+    if (!tid) throw new Error('No active business selected.');
+    const { error } = await supabase.from('product_barcodes').insert({
+      tenant_id: tid,
+      product_id: input.productId,
+      barcode: input.barcode.trim(),
+      unit_id: input.unitId || null,
+      unit_label: input.unitLabel || null,
+      is_primary: !!input.isPrimary,
+      symbology: 'code128',
+    });
+    if (error) throw error;
+  },
+
+  async deleteProductBarcode(id: string): Promise<void> {
+    const { error } = await supabase.from('product_barcodes').delete().eq('id', id);
+    if (error) throw error;
   },
 };

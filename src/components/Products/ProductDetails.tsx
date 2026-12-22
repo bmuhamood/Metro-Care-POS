@@ -14,6 +14,7 @@ import { formatCurrency, formatQuantity } from '../../data/seedData';
 import { Product } from '../../types';
 import { ProductThumb } from '../ui/ProductThumb';
 import { can } from '../../utils/permissions';
+import { PackageBarcodes } from './PackageBarcodes';
 
 interface Props {
   product: Product | null;
@@ -263,6 +264,9 @@ export const ProductDetails: React.FC<Props> = ({ product, onClose, onEdit }) =>
               </div>
             </div>
           </div>
+
+          {/* Multiple package barcodes (e.g. bottle vs carton) */}
+          {canManage && <PackageBarcodes product={product} />}
 
           {/* Stock per branch */}
           <div>

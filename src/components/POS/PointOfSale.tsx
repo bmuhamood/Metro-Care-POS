@@ -21,7 +21,8 @@ import {
 import { useStore } from '../../store/useStore';
 import { formatCurrency, formatQuantity } from '../../data/seedData';
 import { reportError } from '../../utils/errorBus';
-import { Product, PaymentMethod, QuickSaleButton } from '../../types';
+import { Product, ProductBarcode, PaymentMethod, QuickSaleButton } from '../../types';
+import { api } from '../../services/api';
 import { QuantitySheet } from './QuantitySheet';
 const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })));
 import { PosGuide } from './PosGuide';
@@ -121,6 +122,7 @@ export const PointOfSale: React.FC = () => {
   const [lastSale, setLastSale] = useState<any>(null);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [showScanner, setShowScanner] = useState(false);
+  const [packageBarcodes, setPackageBarcodes] = useState<ProductBarcode[]>([]);
   const [checkoutError, setCheckoutError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; message: string } | null>(null);
@@ -389,6 +391,18 @@ export const PointOfSale: React.FC = () => {
     document.getElementById(`cart-line-${selectedLineId}`)?.scrollIntoView({ block: 'nearest' });
   }, [selectedLineId, cart.length]);
 
+  // Package barcodes (e.g. 500ml bottle vs carton) are managed in Products → Product Details
+  const loadPackageBarcodes = async (): Promise<ProductBarcode[]> => {
+    try {
+      const rows = await api.listProductBarcodes();
+      setPackageBarcodes(rows);
+      return rows;
+    } catch {
+      return packageBarcodes;
+    }
+  };
+  useEffect(() => { loadPackageBarcodes(); }, [activeBranchId]);
+
   const setLineDiscount = (lineId: string, amount: number) => {
     setCart((prev) =>
       prev.map((item) =>
@@ -467,15 +481,37 @@ export const PointOfSale: React.FC = () => {
     setPadBuffer('');
   };
 
-  const handleBarcodeScan = (barcode: string) => {
-    const product = products.find((p) => p.barcode === barcode);
+  const handleBarcodeScan = async (barcode: string) => {
+    const code = barcode.trim();
+    // 1) Package barcodes first — a carton or 500ml bottle can each have its own code
+    //    mapped to the right selling unit (and therefore the right stock conversion).
+    let hit = packageBarcodes.find((pb) => pb.barcode === code);
+    if (!hit) {
+      const fresh = await loadPackageBarcodes();
+      hit = fresh.find((pb) => pb.barcode === code);
+    }
+    if (hit) {
+      const product = products.find((p) => p.id === hit.productId && p.isActive);
+      if (product) {
+        const units = unitsOf(product);
+        const unit = units.find((u) => hit.unitId && u.id === hit.unitId)
+          || units.find((u) => hit.unitLabel && u.label.toLowerCase() === hit.unitLabel.toLowerCase())
+          || units.find((u) => u.isDefault)
+          || units[0];
+        addToCart(product, unit);
+        setBarcodeInput('');
+        return;
+      }
+    }
+    // 2) Primary/simple barcode on the product itself
+    const product = products.find((p) => p.barcode === code);
     if (product && product.isActive) {
       addToCart(product);
       setBarcodeInput('');
       return;
     }
     // Label printed by a weighing scale: the product code and the weight are inside the barcode.
-    const scale = parseScaleBarcode(barcode);
+    const scale = parseScaleBarcode(code);
     if (scale) {
       const item = products.find((p) => p.isActive && (p.barcode === scale.plu || p.barcode === `2${scale.plu}`));
       const q = item ? gramsToBaseQty(scale.grams, item.baseUnit || '') : null;

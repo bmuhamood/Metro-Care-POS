@@ -113,6 +113,19 @@ export interface Product {
   purchaseUnits?: ProductPurchaseUnit[];
 }
 
+/** Extra/package barcode mapped to one selling unit of a product (e.g. bottle vs carton). */
+export interface ProductBarcode {
+  id: string;
+  tenantId: string;
+  productId: string;
+  barcode: string;
+  symbology: string;
+  unitId?: string;
+  unitLabel?: string;
+  isPrimary: boolean;
+  createdAt: string;
+}
+
 // Branch Stock Types
 export interface BranchStock {
   id: string;
