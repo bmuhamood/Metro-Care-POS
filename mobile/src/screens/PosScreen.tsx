@@ -10,6 +10,7 @@ import { colors } from '../theme';
 import { Input, Button, Row, Card, SectionTitle, Picker, Divider } from '../ui';
 import { formatCurrency } from '../lib/format';
 import { Sale } from '../lib/api';
+import { scanBarcode } from '../lib/barcodeScanner';
 
 interface CartLine { productId: string; quantity: number; discount: number; }
 
@@ -26,6 +27,7 @@ export default function PosScreen() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Sale | null>(null);
   const [payOpen, setPayOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
 
   const PAY_METHODS: { id: 'cash' | 'mobile_money' | 'bank' | 'credit'; label: string }[] = [
     { id: 'cash', label: 'Cash' },
@@ -38,9 +40,39 @@ export default function PosScreen() {
     const active = data.products.filter((p) => p.isActive);
     const q = search.trim().toLowerCase();
     return q
-      ? active.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q))
+      ? active.filter((p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          p.barcode.toLowerCase().includes(q) ||
+          data.productBarcodes.some((b) => b.productId === p.id && b.barcode.toLowerCase().includes(q)))
       : active;
-  }, [data.products, search]);
+  }, [data.products, data.productBarcodes, search]);
+
+  /** Shared barcode lookup: package barcodes first, then the product's primary barcode. */
+  const handleBarcode = (code: string) => {
+    const c = code.trim();
+    const pkg = data.productBarcodes.find((b) => b.barcode === c);
+    const product = pkg
+      ? data.products.find((p) => p.id === pkg.productId && p.isActive)
+      : data.products.find((p) => p.barcode === c && p.isActive);
+    if (!product) { toast(`No product matches ${c}. Add it in Products with this barcode.`); return; }
+    setSearch('');
+    addToCart(product.id);
+    toast(`Added ${product.name}`);
+  };
+
+  const openScanner = async () => {
+    if (scanning) return;
+    setScanning(true);
+    try {
+      const code = await scanBarcode();
+      if (code) handleBarcode(code);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not scan barcode');
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const addToCart = (productId: string) => {
     const line = cart.find((c) => c.productId === productId);
@@ -120,7 +152,12 @@ export default function PosScreen() {
           <Text style={{ color: colors.sub }}>{myBranch?.name || ''}</Text>
         </View>
 
-        <Input label="Search products" placeholder="Search name or SKU…" value={search} onChangeText={setSearch} />
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <Input label="Search or type barcode" placeholder="Name, SKU or barcode…" value={search} onChangeText={(t) => { setSearch(t); if (t.includes('\n')) handleBarcode(t.replace(/\s+/g, '')); }} />
+          </View>
+          <Button label="Scan" icon="scan-outline" loading={scanning} onPress={openScanner} style={{ marginBottom: 8 }} />
+        </View>
 
         <SectionTitle title="Products" />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>

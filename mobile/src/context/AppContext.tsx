@@ -9,7 +9,7 @@ const THEME_KEY = 'mcpos-theme';
 
 function emptyData(): AppData {
   return {
-    users: [], branches: [], categories: [], suppliers: [], customers: [], products: [],
+    users: [], branches: [], categories: [], suppliers: [], customers: [], products: [], productBarcodes: [],
     branchStocks: [], stockMovements: [], sales: [], stockTransfers: [], notifications: [],
     auditLogs: [], expenses: [], creditSales: [], accountBalances: [], capitals: [],
     stockRequests: [], stockAdditions: [], settings: emptySettings(),

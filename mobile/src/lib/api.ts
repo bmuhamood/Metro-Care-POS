@@ -19,6 +19,7 @@ export interface Category { id: string; name: string; description: string; isAct
 export interface Supplier { id: string; name: string; contactPerson: string; phone: string; email: string; address: string; isActive: boolean; createdAt: string; }
 export interface Customer { id: string; name: string; phone: string; email?: string; address?: string; creditBalance: number; totalPurchases: number; createdAt: string; isActive: boolean; }
 export interface Product { id: string; name: string; sku: string; barcode: string; categoryId: string; supplierId: string; description: string; buyingPrice: number; sellingPrice: number; vatPercent: number; minimumStock: number; expiryDate?: string; imageUrl?: string; isActive: boolean; createdAt: string; }
+export interface ProductBarcode { id: string; productId: string; barcode: string; unitId?: string; unitLabel?: string; isPrimary: boolean; }
 export interface BranchStock { id: string; productId: string; branchId: string; quantity: number; lastUpdated: string; }
 export interface StockMovement { id: string; productId: string; branchId: string; movementType: string; quantity: number; previousStock: number; newStock: number; reason: string; userId: string; referenceId?: string; createdAt: string; }
 export interface SaleItem { id: string; productId: string; quantity: number; unitPrice: number; discount: number; vatAmount: number; total: number; }
@@ -41,7 +42,7 @@ export interface Settings {
 
 export interface AppData {
   users: User[]; branches: Branch[]; categories: Category[]; suppliers: Supplier[];
-  customers: Customer[]; products: Product[]; branchStocks: BranchStock[];
+  customers: Customer[]; products: Product[]; productBarcodes: ProductBarcode[]; branchStocks: BranchStock[];
   stockMovements: StockMovement[]; sales: Sale[]; stockTransfers: StockTransfer[];
   notifications: Notification[]; auditLogs: AuditLog[]; expenses: Expense[];
   creditSales: CreditSale[]; accountBalances: AccountBalance[]; capitals: Capital[];
@@ -182,13 +183,13 @@ export const api = {
       return tenantId ? q.eq('tenant_id', tenantId) : q;
     };
     const [
-      users, branches, categories, suppliers, customers, products, branchStocks,
+      users, branches, categories, suppliers, customers, products, productBarcodes, branchStocks,
       stockMovements, sales, stockTransfers, notifications, auditLogs, expenses,
       creditSales, accountBalances, capitals, stockRequests, stockAdditions,
       saleItems, requestItems, transferItems, settings,
     ] = await Promise.all([
       selector('users'), selector('branches'), selector('categories'), selector('suppliers'),
-      selector('customers'), selector('products'), selector('branch_stock'), selector('stock_movements'),
+      selector('customers'), selector('products'), selector('product_barcodes'), selector('branch_stock'), selector('stock_movements'),
       selector('sales'), selector('stock_transfers'), selector('notifications'), selector('audit_logs'),
       selector('expenses'), selector('credit_sales'), selector('account_balances'), selector('capitals'),
       selector('stock_requests'), selector('stock_additions'), selector('sale_items'),
@@ -196,7 +197,7 @@ export const api = {
     ]);
     const all = (r: { data: unknown[] | null; error: unknown }) => r.data || [];
     const ok = (r: { error: unknown }) => r.error;
-    const fail = [...[users, branches, categories, suppliers, customers, products, branchStocks, stockMovements, sales, stockTransfers, notifications, auditLogs, expenses, creditSales, accountBalances, capitals, stockRequests, stockAdditions, saleItems, requestItems, transferItems, settings].filter(ok)];
+    const fail = [...[users, branches, categories, suppliers, customers, products, productBarcodes, branchStocks, stockMovements, sales, stockTransfers, notifications, auditLogs, expenses, creditSales, accountBalances, capitals, stockRequests, stockAdditions, saleItems, requestItems, transferItems, settings].filter(ok)];
     if (fail.length) throw new Error('Failed to load some data from the cloud');
 
     const by = <T extends { [k: string]: any }>(list: T[], key: string) => {
@@ -217,6 +218,12 @@ export const api = {
       suppliers: all(suppliers).map(supplierFromDb),
       customers: all(customers).map(customerFromDb),
       products: all(products).map(productFromDb),
+      productBarcodes: all(productBarcodes).map((x: any) => ({
+        id: s(x.id), productId: s(x.product_id), barcode: s(x.barcode),
+        unitId: x.unit_id ? s(x.unit_id) : undefined,
+        unitLabel: x.unit_label ? s(x.unit_label) : undefined,
+        isPrimary: !!x.is_primary,
+      })),
       branchStocks: all(branchStocks).map(stockFromDb),
       stockMovements: all(stockMovements).map(movementFromDb),
       sales: (all(sales) as any[]).map((r) => saleFromDb(r, saleMap[r.id] || [])),

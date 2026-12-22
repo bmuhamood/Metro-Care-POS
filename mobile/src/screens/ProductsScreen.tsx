@@ -7,6 +7,7 @@ import { colors } from '../theme';
 import { Screen, Card, Row, Input, Button, Sheet, Picker, SectionTitle, Empty, Badge } from '../ui';
 import { formatCurrency } from '../lib/format';
 import { uid } from '../lib/api';
+import { scanBarcode } from '../lib/barcodeScanner';
 
 export default function ProductsScreen() {
   const { data, getStock, saveProduct, catchErr, toast } = useApp();
@@ -17,6 +18,19 @@ export default function ProductsScreen() {
   const [form, setForm] = useState<any>({});
   const [image, setImage] = useState<{ uri: string; name: string; mimeType?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
+
+  const scanProductBarcode = async () => {
+    setScanning(true);
+    try {
+      const code = await scanBarcode();
+      if (code) fp('barcode', code);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not scan barcode');
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const list = data.products
     .filter((p) => {
@@ -127,7 +141,10 @@ export default function ProductsScreen() {
           <Input label="Name *" value={form.name || ''} onChangeText={(t) => fp('name', t)} />
           <Row>
             <View style={{ flex: 1, marginRight: 8 }}><Input label="SKU" value={form.sku || ''} onChangeText={(t) => fp('sku', t)} /></View>
-            <View style={{ flex: 1 }}><Input label="Barcode" value={form.barcode || ''} onChangeText={(t) => fp('barcode', t)} /></View>
+            <View style={{ flex: 1 }}>
+              <Input label="Barcode" placeholder="Scan or type…" value={form.barcode || ''} onChangeText={(t) => fp('barcode', t)} />
+              <Button label={scanning ? 'Scanning…' : 'Scan barcode'} variant="outline" icon="scan-outline" loading={scanning} onPress={scanProductBarcode} style={{ marginTop: 6 }} />
+            </View>
           </Row>
           <Picker label="Category" value={form.categoryId || ''} options={[{ label: 'No category', value: '' }, ...catOptions]} onChange={(v) => fp('categoryId', v)} />
           <Picker label="Supplier" value={form.supplierId || ''} options={[{ label: 'No supplier', value: '' }, ...supOptions]} onChange={(v) => fp('supplierId', v)} />

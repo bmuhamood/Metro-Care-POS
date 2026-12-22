@@ -11,7 +11,7 @@
       "bundleIdentifier": "com.jjfresh.pos",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "JJ Fresh POS needs access to your photo library so you can attach product and logo images.",
-        "NSCameraUsageDescription": "JJ Fresh POS uses the camera to capture product and logo images."
+        "NSCameraUsageDescription": "JJ Fresh POS uses the camera to scan product barcodes and capture product and logo images."
       }
     },
     "android": {
@@ -33,6 +33,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "expo-camera",
       "expo-image-picker",
       "expo-sharing"
     ]
