@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import {
   ShoppingCart,
   Search,
@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Zap,
   Barcode,
+  Camera,
   Delete,
   Tag,
   RotateCcw,
@@ -22,6 +23,7 @@ import { formatCurrency, formatQuantity } from '../../data/seedData';
 import { reportError } from '../../utils/errorBus';
 import { Product, PaymentMethod, QuickSaleButton } from '../../types';
 import { QuantitySheet } from './QuantitySheet';
+const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })));
 import { PosGuide } from './PosGuide';
 import { printReceipt } from '../../utils/printReceipt';
 import { parseScaleBarcode, gramsToBaseQty } from '../../utils/scaleBarcode';
@@ -118,6 +120,7 @@ export const PointOfSale: React.FC = () => {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [lastSale, setLastSale] = useState<any>(null);
   const [barcodeInput, setBarcodeInput] = useState('');
+  const [showScanner, setShowScanner] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; message: string } | null>(null);
@@ -484,7 +487,7 @@ export const PointOfSale: React.FC = () => {
       flash(false, item ? `${item.name} is not sold by weight. Set its unit to KG.` : 'Unknown scale label. Put the 6-digit product code in the product barcode field.');
       return;
     }
-    flash(false, 'Product not found for this barcode.');
+    flash(false, `No product matches ${barcode}. Add it in Products with this barcode, then scan again.`);
   };
 
   const tenderedNow = (paymentMethod === 'credit' ? 0 : Math.max(0, Math.round(Number.isFinite(amountPaid) ? amountPaid : 0)));
@@ -635,6 +638,16 @@ export const PointOfSale: React.FC = () => {
               className={fieldCls}
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setShowScanner(true)}
+            title="Scan Product with camera"
+            aria-label="Scan Product with camera"
+            className="h-11 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white flex items-center justify-center gap-2 text-sm font-semibold transition-all outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/60"
+          >
+            <Camera size={18} />
+            <span className="hidden sm:inline">Scan</span>
+          </button>
           {isAdmin && (
             <label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
               Branch
@@ -1074,6 +1087,15 @@ export const PointOfSale: React.FC = () => {
 
       {showGuide && <PosGuide onClose={closeGuide} />}
 
+      {showScanner && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            onDetected={(code) => handleBarcodeScan(code)}
+            onClose={() => setShowScanner(false)}
+          />
+        </Suspense>
+      )}
+
       {sheetProduct && (
         <QuantitySheet
           product={sheetProduct}
@@ -1489,7 +1511,7 @@ export const PointOfSale: React.FC = () => {
       {/* Toast feedback for quick sales */}
       {toast && (
         <div
-          className={`fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white max-w-[90vw] text-center transition-all ${
+          className={`fixed top-20 left-1/2 -translate-x-1/2 z-[80] px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white max-w-[90vw] text-center transition-all ${
             toast.ok ? 'bg-emerald-600' : 'bg-red-600'
           }`}
         >
