@@ -98,12 +98,12 @@ export const BarcodeScannerModal: React.FC<Props> = ({ onDetected, onClose }) =>
       setDevices(all);
       // Prefer the rear/environment camera on phones
       const rear = all.find((d) => /back|rear|environment/i.test(d.label || ''));
-      const chosen = preferredId || rear?.deviceId || all[0]?.deviceId;
-      if (!chosen) throw new Error('No camera found on this device.');
-      setDeviceId(chosen);
+      const chosen = preferredId || rear?.deviceId || all[0]?.deviceId || undefined;
+      if (chosen) setDeviceId(chosen);
       setStatus('Point the camera at a barcode…');
       const video = videoRef.current;
       if (!video) return;
+      // Pass undefined when no device id is enumerated (some browsers hide devices until permission is granted).
       const controls = await reader.decodeFromVideoDevice(chosen, video, (result, err) => {
         if (!activeRef.current || !result) return;
         const value = result.getText()?.trim();
