@@ -11,12 +11,14 @@ import {
   CheckCircle2,
   Trash2,
   Camera,
+  Printer,
 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, snapQty } from '../../data/seedData';
 import { Product, ProductSellingUnit, ProductPurchaseUnit } from '../../types';
 import { UnitsEditor } from './UnitsEditor';
-import { ean13CheckDigit } from '../../utils/scaleBarcode';
+import { generateInternalCode } from '../../utils/barcode';
+import { printBarcodeLabels } from '../../utils/printBarcodeLabels';
 import { uploadProductImage, canSeeCosts } from '../../services/api';
 import { reportError } from '../../utils/errorBus';
 import { SearchBox, ViewToggle, ViewMode } from '../ui/Toolbar';
@@ -41,6 +43,7 @@ export const Products: React.FC = () => {
     activateProduct,
     deleteProduct,
     saveBranchPrices,
+    settings,
   } = useStore();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -208,16 +211,8 @@ export const Products: React.FC = () => {
     return `SKU-${String(n).padStart(3, '0')}`;
   };
 
-  /** In-store EAN-13 (starts with 200 = reserved for shops). Real EAN-13 so any scanner and label printer accepts it. */
-  const resolveFreeBarcode = () => {
-    let n = 1;
-    const make = (k: number) => {
-      const d12 = `200${String(k).padStart(9, '0')}`;
-      return `${d12}${ean13CheckDigit(d12)}`;
-    };
-    while (products.some((p) => p.barcode === make(n))) n += 1;
-    return make(n);
-  };
+  /** Internal Code 128 barcode for a product that doesn't have a real manufacturer one. */
+  const resolveFreeBarcode = () => generateInternalCode(products.map((p) => p.barcode));
 
   const handleImageUpload = async (file: File) => {
     try {
@@ -387,6 +382,15 @@ export const Products: React.FC = () => {
                   >
                     <Edit2 size={14} />
                   </button>
+                  {product.barcode && (
+                    <button
+                      onClick={() => printBarcodeLabels([{ name: product.name, barcode: product.barcode }], settings.businessName)}
+                      title="Print barcode label"
+                      className="p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-colors"
+                    >
+                      <Printer size={14} />
+                    </button>
+                  )}
                   {product.isActive ? (
                     <button
                       onClick={() => setConfirmDeactivateId(product.id)}
@@ -437,13 +441,30 @@ export const Products: React.FC = () => {
           </p>
         </div>
         {canManage && (
-          <button
-            onClick={() => openModal()}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors self-start sm:self-auto"
-          >
-            <Plus size={18} />
-            Add Product
-          </button>
+          <div className="flex gap-2 self-start sm:self-auto">
+            <button
+              onClick={() =>
+                printBarcodeLabels(
+                  filteredProducts
+                    .filter((p) => p.isActive && p.barcode)
+                    .map((p) => ({ name: p.name, barcode: p.barcode })),
+                  settings.businessName
+                )
+              }
+              title="Print a barcode label for every product currently shown that has a barcode"
+              className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-lg transition-colors"
+            >
+              <Printer size={18} />
+              Print labels
+            </button>
+            <button
+              onClick={() => openModal()}
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors"
+            >
+              <Plus size={18} />
+              Add Product
+            </button>
+          </div>
         )}
       </div>
 
@@ -614,6 +635,15 @@ export const Products: React.FC = () => {
                             >
                               <Edit2 size={16} />
                             </button>
+                            {product.barcode && (
+                              <button
+                                onClick={() => printBarcodeLabels([{ name: product.name, barcode: product.barcode }], settings.businessName)}
+                                title="Print barcode label"
+                                className="p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-colors"
+                              >
+                                <Printer size={16} />
+                              </button>
+                            )}
                             {product.isActive ? (
                               <button
                                 onClick={() => setConfirmDeactivateId(product.id)}

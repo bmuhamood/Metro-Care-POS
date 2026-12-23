@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserMultiFormatReader, IScannerControls, Viewfinder } from '@zxing/browser';
+import { BrowserMultiFormatReader, IScannerControls } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { Camera, CameraOff, Flashlight, Keyboard, Pause, Play, X } from 'lucide-react';
 
@@ -104,7 +104,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({ onDetected, onClose }) =>
       const video = videoRef.current;
       if (!video) return;
       // Pass undefined when no device id is enumerated (some browsers hide devices until permission is granted).
-      const controls = await reader.decodeFromVideoDevice(chosen, video, (result, err) => {
+      const controls = await reader.decodeFromVideoDevice(chosen, video, (result) => {
         if (!activeRef.current || !result) return;
         const value = result.getText()?.trim();
         if (!value) return;
@@ -241,7 +241,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({ onDetected, onClose }) =>
               {paused ? 'Resume' : 'Pause'}
             </button>
             <button
-              onClick={startCamera}
+              onClick={() => startCamera(deviceId)}
               className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center gap-2 text-sm font-medium"
             >
               <Camera size={16} /> Restart camera
