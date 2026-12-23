@@ -2,9 +2,22 @@
 // Requests permission only when the cashier taps Scan.
 import { BarcodeType, Camera, CameraView } from 'expo-camera';
 
-const BARCODE_TYPES: BarcodeType[] = [
+export const BARCODE_TYPES: BarcodeType[] = [
   'ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'code39', 'code93', 'itf14', 'codabar', 'qr',
 ];
+
+let fallbackScanner: (() => Promise<string | null>) | null = null;
+
+/** Register an in-app camera scanner used when the OS Google Code Scanner is unavailable. */
+export function registerScannerFallback(fn: (() => Promise<string | null>) | null) {
+  fallbackScanner = fn;
+}
+
+function isMissingModuleError(e: unknown): boolean {
+  const msg = String(e instanceof Error ? e.message : e || '').toLowerCase();
+  return msg.includes('google play') || msg.includes('ml kit') || msg.includes('barcode scanner is not available')
+    || msg.includes('unavailable') || msg.includes('module not found') || msg.includes('not supported');
+}
 
 function friendlyScanError(e: unknown): Error {
   const raw = e instanceof Error ? e.message : (typeof e === 'string' ? e : JSON.stringify(e || {}));
@@ -28,6 +41,7 @@ export async function scanBarcode(): Promise<string | null> {
     if (!perm.granted) throw new Error('Camera permission was denied. Open phone Settings and allow Camera for Metro Care POS, then try again.');
 
     const available = (CameraView as any).isModernBarcodeScannerAvailable;
+    if (available === false && fallbackScanner) return fallbackScanner();
     if (available === false) {
       throw new Error('This phone cannot open the built-in barcode scanner (Google Play Services/ML Kit missing). Update Google Play Services and try again.');
     }
@@ -50,12 +64,20 @@ export async function scanBarcode(): Promise<string | null> {
           .catch((e: unknown) => {
             const err = friendlyScanError(e);
             if (err.message === 'CANCELLED') finish(null);
-            else finish(null, err);
+            else if (fallbackScanner && isMissingModuleError(e)) {
+              settled = true;
+              try { sub.remove(); } catch {}
+              fallbackScanner().then(resolve, reject);
+            } else finish(null, err);
           });
       } catch (e) {
         const err = friendlyScanError(e);
         if (err.message === 'CANCELLED') finish(null);
-        else finish(null, err);
+        else if (fallbackScanner && isMissingModuleError(e)) {
+          settled = true;
+          try { sub.remove(); } catch {}
+          fallbackScanner().then(resolve, reject);
+        } else finish(null, err);
       }
     });
   } catch (e) {

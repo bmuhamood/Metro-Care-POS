@@ -6,10 +6,14 @@ import { Screen, PageHeader, InfoBanner, Card, Row } from '../ui';
 import SubscriptionPaymentForm from '../components/SubscriptionPaymentForm';
 
 export default function SubscriptionScreen() {
-  const { subscription, subscriptionWarning } = useApp();
+  const { subscription, subscriptionWarning, subscriptionBlocked } = useApp();
+  const endDate = subscription?.periodEnd || subscription?.trialEndsAt;
   return (
     <Screen>
       <PageHeader title="Subscription" subtitle="Plan, payment status and renewal" />
+      {subscriptionBlocked ? (
+        <InfoBanner text="Your subscription has expired and the 7-day payment allowance has ended. Pay below to unlock the app." tone="danger" />
+      ) : null}
       {subscriptionWarning ? <InfoBanner text={subscriptionWarning} tone="warning" /> : null}
       {subscription ? (
         <Card>
@@ -23,7 +27,7 @@ export default function SubscriptionScreen() {
             Price: UGX {Number(subscription.price || 0).toLocaleString()} / month
           </Text>
           <Text style={{ color: colors.sub, fontSize: 13, marginTop: 2 }}>
-            Next renewal / end: {subscription.nextRenewal ? new Date(subscription.nextRenewal).toLocaleDateString('en-GB') : '-'}
+            Period end / next renewal: {endDate ? new Date(endDate).toLocaleDateString('en-GB') : '-'}
           </Text>
           <Text style={{ color: colors.sub, fontSize: 13, marginTop: 2 }}>
             7-day payment allowance ends: {subscription.graceEndsAt ? new Date(subscription.graceEndsAt).toLocaleDateString('en-GB') : '-'}

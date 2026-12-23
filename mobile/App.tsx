@@ -1,10 +1,12 @@
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from './src/context/AppContext';
 import ErrorBoundary from './src/components/ErrorBoundary';
 import AppNavigator from './src/navigation/AppNavigator';
 import SubscriptionPaymentForm from './src/components/SubscriptionPaymentForm';
+import CameraScannerModal from './src/components/CameraScannerModal';
+import { registerScannerFallback } from './src/lib/barcodeScanner';
 import { View, Text, ActivityIndicator, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from './src/theme';
@@ -47,6 +49,17 @@ function SubscriptionGate() {
 function Root() {
   const { loading, flash, clearFlash, offline, subscriptionWarning, subscriptionBlocked, catchErr } = useApp();
   const insets = useSafeAreaInsets();
+  const [scannerResolve, setScannerResolve] = useState<((code: string | null) => void) | null>(null);
+
+  useEffect(() => {
+    registerScannerFallback(() => new Promise<string | null>((resolve) => setScannerResolve(() => resolve)));
+    return () => registerScannerFallback(null);
+  }, []);
+
+  const finishFallbackScan = (code: string | null) => {
+    scannerResolve?.(code);
+    setScannerResolve(null);
+  };
 
   useEffect(() => {
     if (!flash) return;
@@ -90,6 +103,11 @@ function Root() {
     <View style={{ flex: 1 }}>
       <StatusBar style="light" />
       <AppNavigator />
+      <CameraScannerModal
+        visible={!!scannerResolve}
+        onScan={(code) => finishFallbackScan(code)}
+        onClose={() => finishFallbackScan(null)}
+      />
       {subscriptionWarning ? (
         <View
           pointerEvents="none"
