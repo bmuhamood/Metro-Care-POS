@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "JJ Fresh POS",
-    "slug": "jj-fresh-pos",
-    "version": "1.0.0",
+    "name": "Metro Care POS",
+    "slug": "metro-care-pos",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -10,8 +10,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.jjfresh.pos",
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "JJ Fresh POS needs access to your photo library so you can attach product and logo images.",
-        "NSCameraUsageDescription": "JJ Fresh POS uses the camera to scan product barcodes and capture product and logo images."
+        "NSPhotoLibraryUsageDescription": "Metro Care POS needs access to your photo library so you can attach product and logo images.",
+        "NSCameraUsageDescription": "Metro Care POS uses the camera to scan product barcodes and capture product and logo images."
       }
     },
     "android": {
@@ -27,7 +27,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "versionCode": 2
     },
     "web": {
       "favicon": "./assets/favicon.png"

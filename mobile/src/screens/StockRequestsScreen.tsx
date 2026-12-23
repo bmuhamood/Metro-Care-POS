@@ -1,29 +1,38 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Badge, Empty, Picker, Divider } from '../ui';
-import { formatCurrency, formatDateTime } from '../lib/format';
+import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Badge, Empty, Picker, Divider, SearchBar, FilterChips, PageHeader } from '../ui';
+import { formatDateTime } from '../lib/format';
+
+type Filter = 'all' | 'pending' | 'approved' | 'rejected';
 
 export default function StockRequestsScreen() {
   const { data, addStockRequest, catchErr, toast, myBranch } = useApp();
-  const s = data.settings;
   const [open, setOpen] = useState(false);
   const [productId, setProductId] = useState('');
   const [qty, setQty] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<{ productId: string; quantity: number }[]>([]);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
 
-  const mine = data.stockRequests
+  const mine = useMemo(() => data.stockRequests
     .filter((r) => r.branchId === myBranch?.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .filter((r) => {
+      const q = search.trim().toLowerCase();
+      const mq = !q || `${r.requestNumber} ${r.status} ${r.items.map((i) => data.products.find((p) => p.id === i.productId)?.name || '').join(' ')}`.toLowerCase().includes(q);
+      const mf = filter === 'all' || r.status === filter;
+      return mq && mf;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [data.stockRequests, data.products, myBranch?.id, search, filter]);
 
   const options = data.products.filter((p) => p.isActive).map((p) => ({ label: p.name, value: p.id }));
 
   const addLine = () => {
-    if (!productId) return;
+    if (!productId) { toast('Select a product first'); return; }
     setLines((prev) => [...prev, { productId, quantity: Number(qty) || 1 }]);
     setProductId(''); setQty('');
   };
@@ -43,11 +52,17 @@ export default function StockRequestsScreen() {
 
   return (
     <Screen>
-      <SectionTitle title={`My requests (${mine.length})`} action={
-        <Button label="New request" variant="outline" icon="add" onPress={() => setOpen(true)} />
+      <PageHeader title="Stock Requests" subtitle={myBranch?.name || 'Request stock from central'} right={
+        <Button label="New" variant="outline" icon="add" onPress={() => setOpen(true)} />
       } />
+      <SearchBar value={search} onChange={setSearch} placeholder="Search request number, status or product..." />
+      <FilterChips items={[
+        { id: 'all' as const, label: 'All' }, { id: 'pending' as const, label: 'Pending' },
+        { id: 'approved' as const, label: 'Approved' }, { id: 'rejected' as const, label: 'Rejected' },
+      ]} value={filter} onChange={setFilter} />
+      <SectionTitle title={`My requests (${mine.length})`} />
 
-      {mine.length === 0 ? <Empty text="No stock requests yet" icon="cart-outline" /> : null}
+      {mine.length === 0 ? <Empty text="No stock requests match your search" icon="cart-outline" /> : null}
       {mine.map((r) => (
         <Card key={r.id} style={{ padding: 12 }}>
           <Row style={{ justifyContent: 'space-between' }}>
@@ -78,7 +93,7 @@ export default function StockRequestsScreen() {
             </Row>
           );
         })}
-        <Picker label="Product" value={productId} options={[{ label: 'Select product…', value: '' }, ...options]} onChange={setProductId} />
+        <Picker label="Product" value={productId} options={[{ label: 'Select product', value: '' }, ...options]} onChange={setProductId} />
         <Row>
           <View style={{ flex: 1, marginRight: 8 }}><Input label="Quantity" keyboardType="numeric" value={qty} onChangeText={setQty} /></View>
           <View style={{ flex: 1, justifyContent: 'flex-end' }}><Button label="Add line" variant="subtle" onPress={addLine} /></View>

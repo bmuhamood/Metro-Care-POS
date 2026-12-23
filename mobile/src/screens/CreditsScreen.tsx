@@ -1,21 +1,35 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, Badge } from '../ui';
+import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, Badge, PageHeader, SearchBar, FilterChips } from '../ui';
 import { formatCurrency, formatDate } from '../lib/format';
+
+const CREDIT_OPEN = ['pending', 'partial', 'outstanding'];
+type Filter = 'open' | 'all' | 'pending' | 'partial' | 'overdue';
 
 export default function CreditsScreen() {
   const { data, payCredit, myBranch, getCustomer, catchErr, toast } = useApp();
   const s = data.settings;
   const [paying, setPaying] = useState<{ id: string; amount: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('open');
 
-  const CREDIT_OPEN = ['pending', 'partial', 'outstanding'];
-  const list = data.creditSales
+  const list = useMemo(() => data.creditSales
     .filter((c) => c.branchId === myBranch?.id)
-    .filter((c) => CREDIT_OPEN.includes(c.status))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .filter((c) => {
+      const cust = getCustomer(c.customerId);
+      const q = search.trim().toLowerCase();
+      const mq = !q || [cust?.name, cust?.phone, c.status].some((v) => String(v || '').toLowerCase().includes(q));
+      const mf =
+        filter === 'open' ? CREDIT_OPEN.includes(c.status) :
+        filter === 'all' ? true :
+        filter === 'overdue' ? !!c.dueDate && new Date(c.dueDate).getTime() < Date.now() && c.balance > 0 :
+        c.status === filter;
+      return mq && mf;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [data.creditSales, myBranch?.id, search, filter, getCustomer]);
   const totalOut = list.reduce((a, c) => a + c.balance, 0);
 
   const submit = async () => {
@@ -35,12 +49,19 @@ export default function CreditsScreen() {
 
   return (
     <Screen>
+      <PageHeader title="Credit Sales" subtitle={`Outstanding: ${formatCurrency(totalOut, s)}`} />
       <Card>
-        <Text style={{ color: colors.sub }}>Outstanding credit ({myBranch?.name || '—'})</Text>
+        <Text style={{ color: colors.sub }}>Balance due ({myBranch?.name || '-'})</Text>
         <Text style={{ fontSize: 22, fontWeight: '800', color: colors.danger }}>{formatCurrency(totalOut, s)}</Text>
       </Card>
-      <SectionTitle title={`Open credits (${list.length})`} />
-      {list.length === 0 ? <Empty text="No outstanding credit" icon="checkmark-done" /> : null}
+      <SearchBar value={search} onChange={setSearch} placeholder="Search customer or status..." />
+      <FilterChips items={[
+        { id: 'open' as const, label: 'Open' }, { id: 'all' as const, label: 'All' },
+        { id: 'pending' as const, label: 'Pending' }, { id: 'partial' as const, label: 'Partial' },
+        { id: 'overdue' as const, label: 'Overdue' },
+      ]} value={filter} onChange={setFilter} />
+      <SectionTitle title={`Credits (${list.length})`} />
+      {list.length === 0 ? <Empty text="No credit records match your search" icon="checkmark-done" /> : null}
       {list.map((c) => {
         const cust = getCustomer(c.customerId);
         return (
@@ -52,8 +73,10 @@ export default function CreditsScreen() {
               </View>
               <Badge label={formatCurrency(c.balance, s)} color={colors.danger} />
             </Row>
-            <Text style={{ color: colors.sub, fontSize: 12, marginTop: 4 }}>Total {formatCurrency(c.totalAmount, s)} · Paid {formatCurrency(c.amountPaid, s)}</Text>
-            <Button label="Record payment" variant="outline" icon="cash-outline" onPress={() => setPaying({ id: c.id, amount: '' })} />
+            <Text style={{ color: colors.sub, fontSize: 12, marginTop: 4 }}>
+              Total {formatCurrency(c.totalAmount, s)} · Paid {formatCurrency(c.amountPaid, s)}
+            </Text>
+            {c.balance > 0 ? <Button label="Record payment" variant="outline" icon="cash-outline" onPress={() => setPaying({ id: c.id, amount: '' })} /> : null}
           </Card>
         );
       })}

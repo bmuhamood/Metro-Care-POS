@@ -18,9 +18,11 @@ export interface Branch { id: string; name: string; address: string; phone: stri
 export interface Category { id: string; name: string; description: string; isActive: boolean; }
 export interface Supplier { id: string; name: string; contactPerson: string; phone: string; email: string; address: string; isActive: boolean; createdAt: string; }
 export interface Customer { id: string; name: string; phone: string; email?: string; address?: string; creditBalance: number; totalPurchases: number; createdAt: string; isActive: boolean; }
-export interface Product { id: string; name: string; sku: string; barcode: string; categoryId: string; supplierId: string; description: string; buyingPrice: number; sellingPrice: number; vatPercent: number; minimumStock: number; expiryDate?: string; imageUrl?: string; isActive: boolean; createdAt: string; }
+export interface ProductUnit { id: string; label: string; factorToBase: number; price?: number; isDefault?: boolean; }
+export interface Product { id: string; name: string; sku: string; barcode: string; categoryId: string; supplierId: string; description: string; buyingPrice: number; sellingPrice: number; vatPercent: number; minimumStock: number; expiryDate?: string; imageUrl?: string; isActive: boolean; createdAt: string; baseUnit?: string; sellingUnits?: ProductUnit[]; purchaseUnits?: ProductUnit[]; }
+export interface QuickSaleButton { id: string; label: string; items: { productId: string; quantity: number }[]; color: string; branchScope: string; isActive: boolean; createdBy: string; createdAt: string; }
 export interface ProductBarcode { id: string; productId: string; barcode: string; unitId?: string; unitLabel?: string; isPrimary: boolean; }
-export interface BranchStock { id: string; productId: string; branchId: string; quantity: number; lastUpdated: string; }
+export interface BranchStock { id: string; productId: string; branchId: string; quantity: number; lastUpdated: string; sellingPrice?: number; }
 export interface StockMovement { id: string; productId: string; branchId: string; movementType: string; quantity: number; previousStock: number; newStock: number; reason: string; userId: string; referenceId?: string; createdAt: string; }
 export interface SaleItem { id: string; productId: string; quantity: number; unitPrice: number; discount: number; vatAmount: number; total: number; }
 export interface Sale { id: string; invoiceNumber: string; branchId: string; customerId?: string; userId: string; items: SaleItem[]; subtotal: number; totalDiscount: number; totalVat: number; totalAmount: number; amountPaid: number; balance: number; paymentMethod: string; profit: number; createdAt: string; isReturned: boolean; returnId?: string; }
@@ -46,7 +48,7 @@ export interface AppData {
   stockMovements: StockMovement[]; sales: Sale[]; stockTransfers: StockTransfer[];
   notifications: Notification[]; auditLogs: AuditLog[]; expenses: Expense[];
   creditSales: CreditSale[]; accountBalances: AccountBalance[]; capitals: Capital[];
-  stockRequests: StockRequest[]; stockAdditions: StockAddition[]; settings: Settings;
+  stockRequests: StockRequest[]; stockAdditions: StockAddition[]; quickSaleButtons: QuickSaleButton[]; settings: Settings;
 }
 
 // ---------------- Mappers ----------------
@@ -76,11 +78,22 @@ const supplierFromDb = (x: any): Supplier => ({ id: s(x.id), name: x.name, conta
 const customerToDb = (c: Customer) => ({ id: c.id, name: c.name, phone: c.phone, email: c.email || null, address: c.address || null, credit_balance: c.creditBalance, total_purchases: c.totalPurchases, created_at: c.createdAt, is_active: c.isActive });
 const customerFromDb = (x: any): Customer => ({ id: s(x.id), name: x.name, phone: x.phone || '', email: x.email || undefined, address: x.address || undefined, creditBalance: n(x.credit_balance), totalPurchases: n(x.total_purchases), createdAt: x.created_at, isActive: x.is_active });
 
-const productToDb = (p: Product) => ({ id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category_id: p.categoryId, supplier_id: p.supplierId || null, description: p.description, buying_price: p.buyingPrice, selling_price: p.sellingPrice, vat_percent: p.vatPercent, minimum_stock: p.minimumStock, expiry_date: p.expiryDate || null, image_url: p.imageUrl || null, is_active: p.isActive, created_at: p.createdAt });
-const productFromDb = (x: any): Product => ({ id: s(x.id), name: x.name, sku: x.sku, barcode: x.barcode || '', categoryId: s(x.category_id), supplierId: x.supplier_id ? s(x.supplier_id) : '', description: x.description || '', buyingPrice: n(x.buying_price), sellingPrice: n(x.selling_price), vatPercent: n(x.vat_percent), minimumStock: n(x.minimum_stock), expiryDate: x.expiry_date || undefined, imageUrl: x.image_url || undefined, isActive: x.is_active, createdAt: x.created_at });
+const normUnits = (v: any): ProductUnit[] => {
+  if (!Array.isArray(v)) return [];
+  return v.map((e: any, idx: number) => {
+    const label = String(e?.label || '').trim();
+    const factor = Number(e?.factorToBase ?? e?.factor ?? 1);
+    const price = Number(e?.price);
+    const id = String(e?.id || '').trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `u${idx}`;
+    return { id, label, factorToBase: Number.isFinite(factor) && factor > 0 ? factor : 1, ...(Number.isFinite(price) && price > 0 ? { price } : {}), ...(e?.isDefault ? { isDefault: true } : {}) };
+  }).filter((u) => !!u.label);
+};
+const productToDb = (p: Product) => ({ id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category_id: p.categoryId, supplier_id: p.supplierId || null, description: p.description, buying_price: p.buyingPrice, selling_price: p.sellingPrice, vat_percent: p.vatPercent, minimum_stock: p.minimumStock, expiry_date: p.expiryDate || null, image_url: p.imageUrl || null, is_active: p.isActive, created_at: p.createdAt, base_unit: p.baseUnit || 'piece', selling_units: normUnits(p.sellingUnits), purchase_units: normUnits(p.purchaseUnits) });
+const productFromDb = (x: any): Product => ({ id: s(x.id), name: x.name, sku: x.sku, barcode: x.barcode || '', categoryId: s(x.category_id), supplierId: x.supplier_id ? s(x.supplier_id) : '', description: x.description || '', buyingPrice: n(x.buying_price), sellingPrice: n(x.selling_price), vatPercent: n(x.vat_percent), minimumStock: n(x.minimum_stock), expiryDate: x.expiry_date || undefined, imageUrl: x.image_url || undefined, isActive: x.is_active, createdAt: x.created_at, baseUnit: x.base_unit || 'piece', sellingUnits: normUnits(x.selling_units), purchaseUnits: normUnits(x.purchase_units) });
+const quickButtonFromDb = (b: any): QuickSaleButton => ({ id: s(b.id), label: b.label, items: b.items || [], color: b.color || 'blue', branchScope: b.branch_scope || 'all', isActive: b.is_active, createdBy: s(b.created_by || ''), createdAt: b.created_at || '' });
 
-const stockToDb = (x: BranchStock) => ({ id: x.id, product_id: x.productId, branch_id: x.branchId, quantity: x.quantity, last_updated: x.lastUpdated });
-const stockFromDb = (x: any): BranchStock => ({ id: s(x.id), productId: s(x.product_id), branchId: s(x.branch_id), quantity: n(x.quantity), lastUpdated: x.last_updated });
+const stockToDb = (x: BranchStock) => ({ id: x.id, product_id: x.productId, branch_id: x.branchId, quantity: x.quantity, last_updated: x.lastUpdated, ...(x.sellingPrice != null ? { selling_price: x.sellingPrice } : {}) });
+const stockFromDb = (x: any): BranchStock => ({ id: s(x.id), productId: s(x.product_id), branchId: s(x.branch_id), quantity: n(x.quantity), lastUpdated: x.last_updated, ...(x.selling_price != null ? { sellingPrice: n(x.selling_price) } : {}) });
 
 const movementToDb = (x: StockMovement) => ({ id: x.id, product_id: x.productId, branch_id: x.branchId, movement_type: x.movementType, quantity: x.quantity, previous_stock: x.previousStock, new_stock: x.newStock, reason: x.reason, user_id: x.userId, reference_id: x.referenceId || null, created_at: x.createdAt });
 const movementFromDb = (x: any): StockMovement => ({ id: s(x.id), productId: s(x.product_id), branchId: s(x.branch_id), movementType: x.movement_type, quantity: n(x.quantity), previousStock: n(x.previous_stock), newStock: n(x.new_stock), reason: x.reason || '', userId: s(x.user_id || ''), referenceId: x.reference_id || undefined, createdAt: x.created_at });
@@ -134,13 +147,18 @@ const insert = async <T extends object>(table: string, rows: T[]) => {
   const { error } = await supabase.from(table).insert(rows.map(withTenant) as any);
   if (error) throw error;
 };
+const dbError = (e: any, context: string) => {
+  if (e instanceof Error) return e;
+  const msg = String(e?.message || e?.error_description || e?.details || e?.hint || 'Database request failed');
+  return new Error(`${context}: ${msg}`);
+};
 const upsert = async <T extends object>(table: string, row: T) => {
   const { error } = await supabase.from(table).upsert(withTenant(row) as any);
-  if (error) throw error;
+  if (error) throw dbError(error, `Could not save ${table}`);
 };
 const del = async (table: string, column: string, value: string) => {
   const { error } = await supabase.from(table).delete().eq(column as never, value);
-  if (error) throw error;
+  if (error) throw dbError(error, `Could not delete from ${table}`);
 };
 
 export const api = {
@@ -186,18 +204,18 @@ export const api = {
       users, branches, categories, suppliers, customers, products, productBarcodes, branchStocks,
       stockMovements, sales, stockTransfers, notifications, auditLogs, expenses,
       creditSales, accountBalances, capitals, stockRequests, stockAdditions,
-      saleItems, requestItems, transferItems, settings,
+      saleItems, requestItems, transferItems, quickSaleButtons, settings,
     ] = await Promise.all([
       selector('users'), selector('branches'), selector('categories'), selector('suppliers'),
       selector('customers'), selector('products'), selector('product_barcodes'), selector('branch_stock'), selector('stock_movements'),
       selector('sales'), selector('stock_transfers'), selector('notifications'), selector('audit_logs'),
       selector('expenses'), selector('credit_sales'), selector('account_balances'), selector('capitals'),
       selector('stock_requests'), selector('stock_additions'), selector('sale_items'),
-      selector('stock_request_items'), selector('transfer_items'), selector('system_settings'),
+      selector('stock_request_items'), selector('transfer_items'), selector('quick_sale_buttons'), selector('system_settings'),
     ]);
     const all = (r: { data: unknown[] | null; error: unknown }) => r.data || [];
     const ok = (r: { error: unknown }) => r.error;
-    const fail = [...[users, branches, categories, suppliers, customers, products, productBarcodes, branchStocks, stockMovements, sales, stockTransfers, notifications, auditLogs, expenses, creditSales, accountBalances, capitals, stockRequests, stockAdditions, saleItems, requestItems, transferItems, settings].filter(ok)];
+    const fail = [...[users, branches, categories, suppliers, customers, products, productBarcodes, branchStocks, stockMovements, sales, stockTransfers, notifications, auditLogs, expenses, creditSales, accountBalances, capitals, stockRequests, stockAdditions, saleItems, requestItems, transferItems, quickSaleButtons, settings].filter(ok)];
     if (fail.length) throw new Error('Failed to load some data from the cloud');
 
     const by = <T extends { [k: string]: any }>(list: T[], key: string) => {
@@ -238,6 +256,7 @@ export const api = {
       stockAdditions: all(stockAdditions).map((a: any) => ({
         id: s(a.id), requestId: s(a.request_id), branchId: s(a.branch_id), addedBy: s(a.added_by || ''), items: a.items || [], totalCost: n(a.total_cost), addedAt: a.added_at,
       })),
+      quickSaleButtons: all(quickSaleButtons).map(quickButtonFromDb),
       settings: settingsRow ? settingsFromDb(settingsRow) : emptySettings(),
     };
   },
@@ -284,10 +303,93 @@ export const api = {
   saveAddition: (x: StockAddition) => upsert('stock_additions', additionToDb(x)),
   saveAccountBalance: (x: AccountBalance) => upsert('account_balances', balanceToDb(x)),
 
+  /** Creates a sale atomically on the server (same RPC as the web POS). */
+  async createSale(input: {
+    branchId: string; customerId?: string; clientRef: string;
+    items: { productId: string; unitId?: string; qty: number; discount?: number; unitPrice?: number }[];
+    payments: { method: string; amount: number; reference?: string }[];
+  }): Promise<any> {
+    const tenantId = getActiveTenantId();
+    if (!tenantId) throw new Error('No active business');
+    const { data, error } = await supabase.rpc('create_sale', { p: {
+      tenant_id: tenantId, branch_id: input.branchId, client_ref: input.clientRef,
+      customer_id: input.customerId || null,
+      items: input.items.map((i) => ({
+        product_id: i.productId,
+        unit_id: i.unitId || null,
+        qty: i.qty,
+        discount: i.discount || 0,
+        ...(i.unitPrice != null ? { unit_price: i.unitPrice } : {}),
+      })),
+      payments: input.payments.filter((x) => x.amount > 0).map((x) => ({ method: x.method, amount: x.amount, reference: x.reference || null })),
+    } });
+    if (error) throw dbError(error, 'Could not complete sale');
+    return data;
+  },
+  async returnSale(saleId: string, reason: string, items?: { saleItemId: string; qty: number }[]) {
+    const tenantId = getActiveTenantId();
+    if (!tenantId) throw new Error('No active business');
+    const { error } = await supabase.rpc('return_sale', { p: {
+      tenant_id: tenantId, sale_id: saleId, reason,
+      client_ref: `ret-${saleId}-${Date.now()}`,
+      items: items ? items.map((i) => ({ sale_item_id: i.saleItemId, qty: i.qty })) : null,
+    } });
+    if (error) throw dbError(error, 'Could not process return');
+  },
+
+  async mySubscription(): Promise<any> {
+    const tenantId = getActiveTenantId();
+    if (!tenantId) return null;
+    const { data, error } = await supabase.rpc('my_subscription', { p_business: tenantId });
+    if (error) throw dbError(error, 'Could not load subscription');
+    return data;
+  },
+  async submitSubscriptionPayment(input: { planId: string; months: number; method: string; reference: string; amount?: number }) {
+    const tenantId = getActiveTenantId();
+    if (!tenantId) throw new Error('No active business');
+    const { data, error } = await supabase.rpc('submit_subscription_payment', {
+      p: {
+        business_id: tenantId, plan_id: input.planId, months: input.months,
+        method: input.method, reference: input.reference, amount: input.amount ?? null,
+        client_ref: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      },
+    });
+    if (error) throw dbError(error, 'Could not submit payment');
+    return data;
+  },
+  async saveQuickSaleButton(b: QuickSaleButton) {
+    await upsert('quick_sale_buttons', {
+      id: b.id, label: b.label, items: b.items, color: b.color,
+      branch_scope: b.branchScope, is_active: b.isActive, created_by: b.createdBy, created_at: b.createdAt,
+    });
+  },
+  async deleteQuickSaleButton(id: string) {
+    await del('quick_sale_buttons', 'id', id);
+  },
+  async saveProductBarcode(input: { id?: string; productId: string; barcode: string; unitId?: string; unitLabel?: string; isPrimary?: boolean }) {
+    const tid = getActiveTenantId();
+    if (!tid) throw new Error('No active business');
+    const row = {
+      id: input.id || uid('pb'),
+      tenant_id: tid,
+      product_id: input.productId,
+      barcode: input.barcode.trim(),
+      unit_id: input.unitId || null,
+      unit_label: input.unitLabel || null,
+      is_primary: !!input.isPrimary,
+      symbology: 'code128',
+    };
+    const { error } = await supabase.from('product_barcodes').upsert(row);
+    if (error) throw dbError(error, 'Could not save barcode');
+  },
+  async deleteProductBarcode(id: string) {
+    await del('product_barcodes', 'id', id);
+  },
+
   async saveSale(x: Sale) {
+    await del('sale_items', 'sale_id', x.id);
     await Promise.all([
       upsert('sales', saleToDb(x)),
-      del('sale_items', 'sale_id', x.id),
       ...x.items.map((i) => upsert('sale_items', saleItemToDb(x.id, i))),
     ]);
   },

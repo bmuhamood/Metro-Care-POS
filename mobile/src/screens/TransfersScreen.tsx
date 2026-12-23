@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Badge, Empty, Picker, Divider } from '../ui';
+import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Badge, Empty, Picker, Divider, SearchBar, FilterChips, PageHeader } from '../ui';
 import { formatDateTime } from '../lib/format';
+
+type Filter = 'all' | 'incoming' | 'outgoing' | 'pending' | 'completed';
 
 export default function TransfersScreen() {
   const { data, createTransfer, completeTransfer, myBranch, getBranch, getProduct, catchErr, toast } = useApp();
@@ -17,9 +19,22 @@ export default function TransfersScreen() {
   const [completing, setCompleting] = useState<{ id: string } | null>(null);
   const [received, setReceived] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
 
-  const outbound = data.stockTransfers.filter((t) => t.fromBranchId === myBranch?.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const inbound = data.stockTransfers.filter((t) => t.toBranchId === myBranch?.id && t.status === 'pending');
+  const inbound = useMemo(() => data.stockTransfers.filter((t) => t.toBranchId === myBranch?.id && t.status === 'pending')
+    .filter((t) => !search.trim() || `${getBranch(t.fromBranchId)?.name || ''} ${t.items.map((i) => getProduct(i.productId)?.name || '').join(' ')}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [data.stockTransfers, myBranch?.id, search, getBranch, getProduct]);
+
+  const outbound = useMemo(() => data.stockTransfers.filter((t) => t.fromBranchId === myBranch?.id)
+    .filter((t) => {
+      const q = search.trim().toLowerCase();
+      const mq = !q || `${getBranch(t.toBranchId)?.name || ''} ${t.status} ${t.items.map((i) => getProduct(i.productId)?.name || '').join(' ')}`.toLowerCase().includes(q);
+      const mf = filter === 'all' || filter === 'incoming' || filter === 'outgoing' ||
+        (filter === 'pending' ? t.status === 'pending' : t.status !== 'pending');
+      return mq && mf;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [data.stockTransfers, myBranch?.id, search, filter, getBranch, getProduct]);
 
   const branchOptions = data.branches.filter((b) => b.isActive && b.id !== myBranch?.id).map((b) => ({ label: b.name, value: b.id }));
   const productOptions = data.products.filter((p) => p.isActive).map((p) => ({ label: p.name, value: p.id }));
@@ -71,42 +86,57 @@ export default function TransfersScreen() {
 
   return (
     <Screen>
-      <SectionTitle title={`Incoming (${inbound.length})`} action={
+      <PageHeader title="Transfers" subtitle={myBranch?.name || 'Branch stock transfers'} right={
         <Button label="Transfer" variant="outline" icon="swap-horizontal" onPress={() => setOpen(true)} />
       } />
+      <SearchBar value={search} onChange={setSearch} placeholder="Search branch, product or status..." />
+      <FilterChips items={[
+        { id: 'all' as const, label: 'All' }, { id: 'incoming' as const, label: 'Incoming' },
+        { id: 'outgoing' as const, label: 'Outgoing' }, { id: 'pending' as const, label: 'Pending' },
+        { id: 'completed' as const, label: 'Completed' },
+      ]} value={filter} onChange={setFilter} />
 
-      {inbound.length === 0 ? null : inbound.map((t) => (
-        <Card key={t.id} style={{ padding: 12 }}>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Text style={{ fontWeight: '800', color: colors.text }}>From {getBranch(t.fromBranchId)?.name || '—'}</Text>
-            <Badge label="Pending receive" color={colors.warning} />
-          </Row>
-          {t.items.map((it) => {
-            const p = getProduct(it.productId);
-            return <Text key={it.productId} style={{ color: colors.text, fontSize: 13, marginTop: 3 }}>• {p?.name || it.productId} × {it.quantity}</Text>;
-          })}
-          <Button label="Receive stock" onPress={() => setCompleting({ id: t.id })} icon="arrow-down-circle" />
-        </Card>
-      ))}
+      {filter === 'all' || filter === 'incoming' ? (
+        <>
+          <SectionTitle title={`Incoming (${inbound.length})`} />
+          {inbound.length === 0 ? null : inbound.map((t) => (
+            <Card key={t.id} style={{ padding: 12 }}>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Text style={{ fontWeight: '800', color: colors.text }}>From {getBranch(t.fromBranchId)?.name || '-'}</Text>
+                <Badge label="Pending receive" color={colors.warning} />
+              </Row>
+              {t.items.map((it) => {
+                const p = getProduct(it.productId);
+                return <Text key={it.productId} style={{ color: colors.text, fontSize: 13, marginTop: 3 }}>• {p?.name || it.productId} × {it.quantity}</Text>;
+              })}
+              <Button label="Receive stock" onPress={() => setCompleting({ id: t.id })} icon="arrow-down-circle" />
+            </Card>
+          ))}
+        </>
+      ) : null}
 
-      <Divider />
-      <SectionTitle title="Outgoing" />
-      {outbound.length === 0 ? <Empty text="No transfers sent" icon="swap-horizontal" /> : null}
-      {outbound.map((t) => (
-        <Card key={t.id} style={{ padding: 12 }}>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Text style={{ fontWeight: '800', color: colors.text }}>To {getBranch(t.toBranchId)?.name || '—'}</Text>
-            <Badge label={t.status} color={t.status === 'pending' ? colors.warning : colors.primary} />
-          </Row>
-          <Text style={{ color: colors.sub, fontSize: 12, marginTop: 2 }}>
-            {t.items.reduce((a, i) => a + i.quantity, 0)} unit(s) · {formatDateTime(t.createdAt)}
-          </Text>
-        </Card>
-      ))}
+      {filter === 'all' || filter === 'outgoing' || filter === 'pending' || filter === 'completed' ? (
+        <>
+          <Divider />
+          <SectionTitle title="Outgoing" />
+          {outbound.length === 0 ? <Empty text="No transfers match your search" icon="swap-horizontal" /> : null}
+          {outbound.map((t) => (
+            <Card key={t.id} style={{ padding: 12 }}>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Text style={{ fontWeight: '800', color: colors.text }}>To {getBranch(t.toBranchId)?.name || '-'}</Text>
+                <Badge label={t.status} color={t.status === 'pending' ? colors.warning : colors.primary} />
+              </Row>
+              <Text style={{ color: colors.sub, fontSize: 12, marginTop: 2 }}>
+                {t.items.reduce((a, i) => a + i.quantity, 0)} unit(s) · {formatDateTime(t.createdAt)}
+              </Text>
+            </Card>
+          ))}
+        </>
+      ) : null}
 
       <Sheet visible={open} title="New transfer" onClose={() => setOpen(false)}>
-        <Text style={{ color: colors.sub, marginBottom: 8 }}>From: {myBranch?.name || '—'}</Text>
-        <Picker label="Destination branch" value={toBranch} options={[{ label: 'Select branch…', value: '' }, ...branchOptions]} onChange={setToBranch} />
+        <Text style={{ color: colors.sub, marginBottom: 8 }}>From: {myBranch?.name || '-'}</Text>
+        <Picker label="Destination branch" value={toBranch} options={[{ label: 'Select branch', value: '' }, ...branchOptions]} onChange={setToBranch} />
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, marginBottom: 2 }}>
           <Text style={{ fontWeight: '700', color: colors.text }}>Items ({lines.length})</Text>
           <Text style={{ color: colors.sub, fontSize: 12 }}>Picking a product below adds it.</Text>
@@ -123,7 +153,7 @@ export default function TransfersScreen() {
             </Row>
           );
         })}
-        <Picker label="Product" value={productId} options={[{ label: 'Select product…', value: '' }, ...productOptions]} onChange={(v) => { if (v) { addProduct(v, Number(qty) || 1); } else { setProductId(''); } }} />
+        <Picker label="Product" value={productId} options={[{ label: 'Select product', value: '' }, ...productOptions]} onChange={(v) => { if (v) { addProduct(v, Number(qty) || 1); } else { setProductId(''); } }} />
         <Row>
           <View style={{ flex: 1, marginRight: 8 }}><Input label="Quantity" keyboardType="numeric" value={qty} onChangeText={setQty} placeholder="1" /></View>
           <View style={{ flex: 1, justifyContent: 'flex-end' }}><Button label="Add" variant="subtle" onPress={addLine} disabled={!productId} /></View>

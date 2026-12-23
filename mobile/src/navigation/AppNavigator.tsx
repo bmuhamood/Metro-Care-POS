@@ -29,6 +29,8 @@ import UsersScreen from '../screens/UsersScreen';
 import AuditScreen from '../screens/AuditScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import ReceiptScreen from '../screens/ReceiptScreen';
+import QuickSalesScreen from '../screens/QuickSalesScreen';
+import SubscriptionScreen from '../screens/SubscriptionScreen';
 
 export type RootStackParamList = {
   Login: undefined;
@@ -49,6 +51,8 @@ export type RootStackParamList = {
   Users: undefined;
   Audit: undefined;
   Settings: undefined;
+  QuickSales: undefined;
+  Subscription: undefined;
   Receipt: { id: string };
 };
 
@@ -126,6 +130,8 @@ export default function AppNavigator() {
             <Stack.Screen name="Users" options={{ title: 'Users' }}>{() => <Guard module="users"><UsersScreen /></Guard>}</Stack.Screen>
             <Stack.Screen name="Audit" options={{ title: 'Audit Log' }}>{() => <Guard module="audit"><AuditScreen /></Guard>}</Stack.Screen>
             <Stack.Screen name="Settings" options={{ title: 'Settings' }}>{() => <Guard module="settings"><SettingsScreen /></Guard>}</Stack.Screen>
+            <Stack.Screen name="QuickSales" options={{ title: 'Quick Sale Buttons' }}>{() => <Guard module="products"><QuickSalesScreen /></Guard>}</Stack.Screen>
+            <Stack.Screen name="Subscription" component={SubscriptionScreen} options={{ title: 'Subscription' }} />
             <Stack.Screen name="Receipt" component={ReceiptScreen} options={{ title: 'Receipt' }} />
           </>
         ) : (

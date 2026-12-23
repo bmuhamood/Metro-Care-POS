@@ -1,18 +1,33 @@
-import React, { useState } from 'react';
-import { View, Text } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, Badge } from '../ui';
+import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, Badge, SearchBar, FilterChips, PageHeader } from '../ui';
 import { formatCurrency } from '../lib/format';
 import { uid } from '../lib/api';
+
+type Filter = 'all' | 'owing' | 'active' | 'inactive';
 
 export default function CustomersScreen() {
   const { data, saveCustomer, catchErr, toast } = useApp();
   const s = data.settings;
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<any>({ name: '', phone: '', email: '', address: '' });
   const [busy, setBusy] = useState(false);
+
+  const list = useMemo(() => data.customers.filter((c) => {
+    const q = search.trim().toLowerCase();
+    const mq = !q || [c.name, c.phone, c.email, c.address].some((v) => String(v || '').toLowerCase().includes(q));
+    const mf =
+      filter === 'all' ? true :
+      filter === 'owing' ? c.creditBalance > 0 :
+      filter === 'active' ? c.isActive : !c.isActive;
+    return mq && mf;
+  }).sort((a, b) => a.name.localeCompare(b.name)), [data.customers, search, filter]);
 
   const save = async () => {
     if (!form.name.trim()) { toast('Customer name is required'); return; }
@@ -36,20 +51,25 @@ export default function CustomersScreen() {
 
   return (
     <Screen>
-      <SectionTitle title={`Customers (${data.customers.length})`} action={
+      <PageHeader title="Customers" subtitle={`${data.customers.length} customers`} right={
         <Button label="Add" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', phone: '', email: '', address: '' }); setOpen(true); }} />
       } />
-      {data.customers.length === 0 ? <Empty text="No customers yet" icon="people-outline" /> : null}
-      {data.customers.map((c) => (
+      <SearchBar value={search} onChange={setSearch} placeholder="Search name, phone, address..." />
+      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'owing' as const, label: 'Has credit' }, { id: 'active' as const, label: 'Active' }, { id: 'inactive' as const, label: 'Inactive' }]} value={filter} onChange={setFilter} />
+      <SectionTitle title={`Results (${list.length})`} />
+      {list.length === 0 ? <Empty text="No customers match your search" icon="people-outline" /> : null}
+      {list.map((c) => (
         <Card key={c.id} style={{ padding: 12 }}>
           <Row style={{ justifyContent: 'space-between' }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontWeight: '700', color: colors.text }}>{c.name}</Text>
-              <Text style={{ color: colors.sub, fontSize: 12 }}>{c.phone}{c.address ? ` · ${c.address}` : ''}</Text>
+              <Text style={{ fontWeight: '700', color: colors.text, fontSize: 15 }}>{c.name}</Text>
+              <Text style={{ color: colors.sub, fontSize: 12, marginTop: 2 }}>{c.phone}{c.address ? ` · ${c.address}` : ''}</Text>
             </View>
             <Badge label={`Credit ${formatCurrency(c.creditBalance, s)}`} color={c.creditBalance > 0 ? colors.danger : colors.primary} soft />
           </Row>
-          <Text style={{ color: colors.primary, fontWeight: '700', marginTop: 6 }} onPress={() => { setEditing(c.id); setForm(c); setOpen(true); }}>Edit</Text>
+          <Pressable onPress={() => { setEditing(c.id); setForm(c); setOpen(true); }} style={{ marginTop: 8, alignSelf: 'flex-start' }}>
+            <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 13 }}>Edit customer</Text>
+          </Pressable>
         </Card>
       ))}
 

@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useMemo, useState } from 'react';
+import { View, Text } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Badge, Empty, Divider } from '../ui';
+import { Screen, Card, Row, Input, Button, Sheet, Badge, Empty, SearchBar, FilterChips, PageHeader, Picker, Divider } from '../ui';
 import { formatCurrency, formatDateTime } from '../lib/format';
+
+type Filter = 'all' | 'pending' | 'approved' | 'rejected';
 
 export default function StockApprovalScreen() {
   const { data, approveStockRequest, rejectStockRequest, getBranch, catchErr } = useApp();
@@ -13,10 +14,18 @@ export default function StockApprovalScreen() {
   const [approved, setApproved] = useState<Record<string, string>>({});
   const [rejectInfo, setRejectInfo] = useState<{ id: string; reason: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [branchId, setBranchId] = useState('all');
 
-  const pending = data.stockRequests
-    .filter((r) => r.status === 'pending')
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const requests = useMemo(() => data.stockRequests
+    .filter((r) => filter === 'all' || r.status === filter)
+    .filter((r) => branchId === 'all' || r.branchId === branchId)
+    .filter((r) => {
+      const q = search.trim().toLowerCase();
+      return !q || `${r.requestNumber} ${getBranch(r.branchId)?.name || ''} ${r.items.map((i) => data.products.find((p) => p.id === i.productId)?.name || '').join(' ')}`.toLowerCase().includes(q);
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [data.stockRequests, data.products, search, filter, branchId, getBranch]);
 
   const doApprove = async () => {
     if (!open) return;
@@ -50,30 +59,42 @@ export default function StockApprovalScreen() {
 
   return (
     <Screen>
-      {pending.length === 0 ? <Empty text="No pending requests" icon="checkmark-done" /> : null}
-      {pending.map((r) => (
+      <PageHeader title="Request Approval" subtitle={`${requests.length} stock requests`} />
+      <SearchBar value={search} onChange={setSearch} placeholder="Search request, branch or product..." />
+      <FilterChips items={[
+        { id: 'all' as const, label: 'All' }, { id: 'pending' as const, label: 'Pending' },
+        { id: 'approved' as const, label: 'Approved' }, { id: 'rejected' as const, label: 'Rejected' },
+      ]} value={filter} onChange={setFilter} />
+      <Picker label="Branch" value={branchId} options={[{ label: 'All branches', value: 'all' }, ...data.branches.map((b) => ({ label: b.name, value: b.id }))]} onChange={setBranchId} />
+
+      {requests.length === 0 ? <Empty text="No stock requests match your search" icon="checkmark-done" /> : null}
+      {requests.map((r) => (
         <Card key={r.id} style={{ padding: 12 }}>
           <Row style={{ justifyContent: 'space-between' }}>
             <Text style={{ fontWeight: '800', color: colors.text }}>{r.requestNumber}</Text>
-            <Badge label={r.status} color={colors.warning} />
+            <Badge label={r.status} color={r.status === 'pending' ? colors.warning : r.status === 'approved' ? colors.primary : colors.danger} />
           </Row>
-          <Text style={{ color: colors.sub, fontSize: 12, marginTop: 2 }}>{getBranch(r.branchId)?.name || '—'} · {formatDateTime(r.createdAt)}</Text>
+          <Text style={{ color: colors.sub, fontSize: 12, marginTop: 2 }}>
+            {getBranch(r.branchId)?.name || '-'} · {formatDateTime(r.createdAt)}
+          </Text>
           {r.items.map((it) => {
             const p = data.products.find((x) => x.id === it.productId);
             return (
               <Text key={it.productId} style={{ color: colors.text, marginTop: 4, fontSize: 13 }}>
-                • {p?.name || it.productId} — {it.requestedQuantity} × {formatCurrency(it.unitCost, s)}
+                • {p?.name || it.productId} × {it.requestedQuantity} · {formatCurrency(it.unitCost, s)}
               </Text>
             );
           })}
-          <Row style={{ marginTop: 10 }}>
-            <View style={{ flex: 1, marginRight: 6 }}>
-              <Button label="Approve" icon="checkmark" onPress={() => setOpen({ id: r.id })} />
-            </View>
-            <View style={{ flex: 1, marginLeft: 6 }}>
-              <Button label="Reject" variant="danger" icon="close" onPress={() => setRejectInfo({ id: r.id, reason: '' })} />
-            </View>
-          </Row>
+          {r.status === 'pending' ? (
+            <Row style={{ marginTop: 10 }}>
+              <View style={{ flex: 1, marginRight: 6 }}>
+                <Button label="Approve" icon="checkmark" onPress={() => setOpen({ id: r.id })} />
+              </View>
+              <View style={{ flex: 1, marginLeft: 6 }}>
+                <Button label="Reject" variant="danger" icon="close" onPress={() => setRejectInfo({ id: r.id, reason: '' })} />
+              </View>
+            </Row>
+          ) : null}
         </Card>
       ))}
 

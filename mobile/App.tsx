@@ -1,21 +1,51 @@
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from './src/context/AppContext';
 import ErrorBoundary from './src/components/ErrorBoundary';
 import AppNavigator from './src/navigation/AppNavigator';
-import { View, Text, ActivityIndicator, Pressable } from 'react-native';
+import SubscriptionPaymentForm from './src/components/SubscriptionPaymentForm';
+import { View, Text, ActivityIndicator, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from './src/theme';
 
 const FLASH_STYLE = {
-  success: { bg: colors.primary, icon: 'checkmark-circle' as const },
+  success: { bg: '#0f766e', icon: 'checkmark-circle' as const },
   warning: { bg: colors.warning, icon: 'alert-circle' as const },
   error: { bg: colors.danger, icon: 'alert-circle' as const },
 };
 
+function SubscriptionGate() {
+  const { subscription, refreshSubscription, logout } = useApp();
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
+          <View style={{ alignItems: 'center', marginBottom: 12 }}>
+            <View style={{ width: 62, height: 62, borderRadius: 18, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="lock-closed" size={28} color="#fff" />
+            </View>
+            <Text style={{ fontSize: 21, fontWeight: '800', color: colors.primary, marginTop: 12 }}>Subscription ended</Text>
+            <Text style={{ color: colors.sub, textAlign: 'center', marginTop: 6, fontSize: 13 }}>
+              Your 7-day payment allowance has finished. Your data is safe; submit a payment to unlock selling and editing.
+            </Text>
+          </View>
+          <SubscriptionPaymentForm />
+          <Pressable
+            onPress={() => void refreshSubscription()}
+            style={{ alignSelf: 'center', paddingVertical: 12, marginTop: 6 }}
+          >
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>I already paid - check status</Text>
+          </Pressable>
+          <Pressable onPress={logout} style={{ alignSelf: 'center', paddingVertical: 8 }}>
+            <Text style={{ color: colors.sub }}>Sign out</Text>
+          </Pressable>
+        </ScrollView>
+    </SafeAreaView>
+  );
+}
+
 function Root() {
-  const { loading, flash, clearFlash, offline } = useApp();
+  const { loading, flash, clearFlash, offline, subscriptionWarning, subscriptionBlocked, catchErr } = useApp();
   const insets = useSafeAreaInsets();
 
   useEffect(() => {
@@ -24,20 +54,58 @@ function Root() {
     return () => clearTimeout(t);
   }, [flash, clearFlash]);
 
+  // Global safety net: unexpected JS errors and unhandled promise rejections show a readable message.
+  useEffect(() => {
+    const g: any = globalThis as any;
+    const original = g.ErrorUtils?.getGlobalHandler?.();
+    if (g.ErrorUtils?.setGlobalHandler) {
+      g.ErrorUtils.setGlobalHandler((error: any, isFatal: boolean) => {
+        catchErr(error, isFatal ? 'A system problem occurred' : 'Something went wrong');
+        original?.(error, isFatal);
+      });
+    }
+    const onRejection = (event: any) => {
+      catchErr(event?.reason || 'Unexpected error', 'System failure');
+    };
+    g.addEventListener?.('unhandledrejection', onRejection);
+    return () => {
+      if (original && g.ErrorUtils?.setGlobalHandler) g.ErrorUtils.setGlobalHandler(original);
+      g.removeEventListener?.('unhandledrejection', onRejection);
+    };
+  }, [catchErr]);
+
   if (loading) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
-        <Text style={{ fontSize: 28, fontWeight: '800', color: colors.primary, marginBottom: 16 }}>
-          JJ Fresh
-        </Text>
-        <ActivityIndicator color={colors.primary} />
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary }}>
+        <Text style={{ fontSize: 28, fontWeight: '900', color: '#fff', marginBottom: 6 }}>Metro Care POS</Text>
+        <Text style={{ color: '#c7d8ee', marginBottom: 18, fontSize: 13 }}>Loading your business...</Text>
+        <ActivityIndicator color="#fff" />
       </View>
     );
   }
+
+  if (subscriptionBlocked) return <SubscriptionGate />;
+
   return (
     <View style={{ flex: 1 }}>
       <StatusBar style="light" />
       <AppNavigator />
+      {subscriptionWarning ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute', bottom: (insets.bottom || 10) + 8, left: 14, right: 14, zIndex: 290,
+            backgroundColor: colors.warningSoft, borderColor: colors.warning, borderWidth: 1,
+            borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center',
+            elevation: 6,
+          }}
+        >
+          <Ionicons name="alert-circle" size={18} color={colors.warning} style={{ marginRight: 8 }} />
+          <Text style={{ flex: 1, color: colors.warning, fontWeight: '700', fontSize: 12 }}>
+            {subscriptionWarning} Open Menu → Subscription to pay.
+          </Text>
+        </View>
+      ) : null}
       {offline ? (
         <View
           pointerEvents="none"
@@ -48,7 +116,7 @@ function Root() {
           }}
         >
           <Ionicons name="cloud-offline-outline" size={14} color={colors.warning} style={{ marginRight: 6 }} />
-          <Text style={{ color: colors.warning, fontWeight: '700', fontSize: 12 }}>Offline — reconnecting…</Text>
+          <Text style={{ color: colors.warning, fontWeight: '700', fontSize: 12 }}>Offline - reconnecting...</Text>
         </View>
       ) : null}
       {flash ? (

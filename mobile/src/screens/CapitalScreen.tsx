@@ -2,17 +2,21 @@ import React, { useState } from 'react';
 import { View, Text } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, Divider } from '../ui';
+import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, Divider, PageHeader, SearchBar, FilterChips, Picker } from '../ui';
 import { formatCurrency } from '../lib/format';
 
 export default function CapitalScreen() {
-  const { data, addCapital, myBranch, getStock, catchErr, toast } = useApp();
+  const { data, addCapital, myBranch, catchErr, toast, user } = useApp();
   const s = data.settings;
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'with_capital' | 'none'>('all');
+  const [selectedBranch, setSelectedBranch] = useState(myBranch?.id || data.branches[0]?.id || '');
 
-  const branchId = myBranch?.id || '';
+  const branchId = user?.role === 'admin' ? selectedBranch : (myBranch?.id || '');
+  const activeBranch = data.branches.find((b) => b.id === branchId);
   const cap = data.capitals.find((c) => c.branchId === branchId);
   const acc = data.accountBalances.find((b) => b.branchId === branchId);
   const stockValue = data.branchStocks
@@ -40,8 +44,20 @@ export default function CapitalScreen() {
     }
   };
 
+  const show = !search.trim() || ['capital', 'branch', activeBranch?.name || ''].join(' ').toLowerCase().includes(search.toLowerCase());
+
   return (
     <Screen>
+      <PageHeader title="Capital" subtitle="Capital injections and account balance" right={
+        <Button label="Add capital" variant="outline" icon="add-circle-outline" onPress={() => setOpen(true)} />
+      } />
+      <SearchBar value={search} onChange={setSearch} placeholder="Search capital or branch..." />
+      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'with_capital' as const, label: 'Has capital' }, { id: 'none' as const, label: 'No capital' }]} value={filter} onChange={setFilter} />
+      {user?.role === 'admin' ? (
+        <Picker label="Branch" value={selectedBranch} options={data.branches.filter((b) => b.isActive).map((b) => ({ label: b.name, value: b.id }))} onChange={setSelectedBranch} />
+      ) : null}
+      {(show && (filter === 'all' || (filter === 'with_capital') === !!cap)) ? (
+      <>
       <Card>
         <Text style={{ color: colors.sub }}>Total capital ({myBranch?.name || '—'})</Text>
         <Text style={{ fontSize: 24, fontWeight: '800', color: colors.primary }}>{formatCurrency(cap?.totalCapital || 0, s)}</Text>
@@ -79,7 +95,8 @@ export default function CapitalScreen() {
       </Card>
       <SectionTitle title="Capital injections" />
       {!cap ? <Empty text="No capital recorded yet" icon="trending-up-outline" /> : null}
-      <Button label="Add capital" icon="add-circle-outline" onPress={() => setOpen(true)} />
+      </>
+      ) : <Empty text="No capital matches your search or filter" icon="trending-up-outline" />}
 
       <Sheet visible={open} title="Add capital" onClose={() => setOpen(false)}>
         <Text style={{ color: colors.sub, marginBottom: 10 }}>Record additional capital injected into this branch.</Text>

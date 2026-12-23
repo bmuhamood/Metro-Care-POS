@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
-import { View, Text } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Badge, Empty, Picker } from '../ui';
+import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Badge, Empty, Picker, SearchBar, FilterChips, PageHeader } from '../ui';
 import { uid } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+
+type Filter = 'all' | 'admin' | 'cashier' | 'active' | 'inactive';
 
 export default function UsersScreen() {
   const { data, saveUser, catchErr, toast, user } = useApp();
@@ -13,8 +16,19 @@ export default function UsersScreen() {
   const [password, setPassword] = useState('');
   const [form, setForm] = useState<any>({});
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
 
   const reset = () => { setOpen(false); setEditing(null); setForm({}); setPassword(''); };
+  const list = useMemo(() => data.users.filter((u) => {
+    const q = search.trim().toLowerCase();
+    const mq = !q || `${u.firstName} ${u.lastName} ${u.username} ${u.email} ${data.branches.find((b) => b.id === u.branchId)?.name || ''}`.toLowerCase().includes(q);
+    const mf =
+      filter === 'all' ? true :
+      filter === 'active' ? u.isActive :
+      filter === 'inactive' ? !u.isActive : u.role === filter;
+    return mq && mf;
+  }).sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`)), [data.users, data.branches, search, filter]);
 
   const save = async () => {
     if (!form.username) { toast('Username is required'); return; }
@@ -41,23 +55,32 @@ export default function UsersScreen() {
 
   return (
     <Screen>
-      <SectionTitle title={`Users (${data.users.length})`} action={
-        <Button label="Add user" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ role: 'cashier' }); setOpen(true); }} />
+      <PageHeader title="Users" subtitle={`${list.length} of ${data.users.length} accounts`} right={
+        <Button label="Add" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ role: 'cashier' }); setOpen(true); }} />
       } />
-      {data.users.length === 0 ? <Empty text="No users" icon="people-outline" /> : null}
-      {data.users.map((u) => (
+      <SearchBar value={search} onChange={setSearch} placeholder="Search name, username or branch..." />
+      <FilterChips items={[
+        { id: 'all' as const, label: 'All' }, { id: 'admin' as const, label: 'Admins' },
+        { id: 'cashier' as const, label: 'Cashiers' }, { id: 'active' as const, label: 'Active' },
+        { id: 'inactive' as const, label: 'Inactive' },
+      ]} value={filter} onChange={setFilter} />
+      <SectionTitle title={`Results (${list.length})`} />
+      {list.length === 0 ? <Empty text="No users match your search" icon="people-outline" /> : null}
+      {list.map((u) => (
         <Card key={u.id} style={{ padding: 12 }}>
           <Row style={{ justifyContent: 'space-between' }}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontWeight: '700', color: colors.text }}>{u.firstName} {u.lastName} ({u.username})</Text>
-              <Text style={{ color: colors.sub, fontSize: 12 }}>{data.branches.find((b) => b.id === u.branchId)?.name || 'No branch'} · {formatDateTime(u.createdAt)}</Text>
+              <Text style={{ color: colors.sub, fontSize: 12 }}>
+                {data.branches.find((b) => b.id === u.branchId)?.name || 'No branch'} · {formatDateTime(u.createdAt)}
+              </Text>
             </View>
             <Badge label={u.role} color={u.role === 'admin' ? colors.info : colors.primary} soft />
           </Row>
           <Row style={{ marginTop: 8 }}>
             {u.id !== user?.id ? (
               <PressableT label={u.isActive ? 'Deactivate' : 'Activate'} color={colors.danger}
-                onPress={() => saveUser({ ...u, isActive: !u.isActive } as any)} />
+                onPress={async () => { try { await saveUser({ ...u, isActive: !u.isActive } as any); } catch (e) { catchErr(e, 'Could not update user'); } }} />
             ) : null}
             <PressableT label="Edit" color={colors.primary} onPress={() => { setEditing(u.id); setForm(u); setOpen(true); }} />
             <PressableT label="Reset password" color={colors.warning} onPress={() => { setEditing(u.id); setForm(u); setOpen(true); setPassword('__reset__'); }} />
@@ -74,7 +97,7 @@ export default function UsersScreen() {
         <Input label="Email" value={form.email || ''} onChangeText={(t) => setForm({ ...form, email: t })} />
         <Picker label="Role" value={form.role || 'cashier'} options={[{ label: 'Cashier', value: 'cashier' }, { label: 'Admin', value: 'admin' }]} onChange={(v) => setForm({ ...form, role: v })} />
         <Picker label="Branch" value={form.branchId || ''} options={branchOptions} onChange={(v) => setForm({ ...form, branchId: v })} />
-        <Input label={editing && password === '__reset__' ? 'New password (forgot your password? set a new one)' : 'Password * (new users)'}
+        <Input label={editing && password === '__reset__' ? 'New password' : 'Password * (new users)'}
           value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
         <Button label="Save user" onPress={save} loading={busy} icon="checkmark" />
       </Sheet>
@@ -83,7 +106,5 @@ export default function UsersScreen() {
 }
 
 function PressableT({ label, color, onPress }: { label: string; color: string; onPress: () => void }) {
-  return (
-    <Text style={{ color, fontWeight: '700', marginRight: 14 }} onPress={onPress}>{label}</Text>
-  );
+  return <Text style={{ color, fontWeight: '700', marginRight: 14 }} onPress={onPress}>{label}</Text>;
 }

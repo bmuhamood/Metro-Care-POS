@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, Image } from 'react-native';
 import { useNavigation, CompositeNavigationProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -6,7 +6,7 @@ import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { RootStackParamList, TabsParamList } from '../navigation/AppNavigator';
-import { Screen, Card, StatCard, Row, SectionTitle, ListItem, Badge, Button } from '../ui';
+import { Screen, Card, StatCard, Row, SectionTitle, ListItem, Badge, Button, PageHeader, SearchBar, FilterChips, Empty } from '../ui';
 import { colors } from '../theme';
 import { formatCurrency } from '../lib/format';
 
@@ -21,6 +21,8 @@ export default function HomeScreen() {
   const nav = useNavigation<Nav>();
   const { user, myBranch, data, refresh, refreshing, hasPerm } = useApp();
   const s = data.settings;
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'alerts' | 'notifications' | 'products'>('all');
   const isAdmin = user?.role === 'admin';
   const branchFilter = user?.branchId;
 
@@ -90,10 +92,26 @@ export default function HomeScreen() {
   const margin = stats.todayRevenue > 0 ? ((stats.todayProfit / stats.todayRevenue) * 100).toFixed(1) : '0';
   const maxDay = Math.max(1, ...stats.days.map((d) => d.sales));
   const maxMethod = Math.max(1, ...stats.paymentMethods.map((m) => m.value));
-  const notifs = data.notifications.slice(0, 5);
+  const q = search.trim().toLowerCase();
+  const show = (id: 'alerts' | 'notifications' | 'products' | 'stats') =>
+    filter === 'all' || filter === id;
+  const notifs = data.notifications
+    .filter((n) => !q || `${n.title} ${n.message} ${n.type}`.toLowerCase().includes(q))
+    .slice(0, filter === 'notifications' ? 40 : 5);
+  const topProducts = stats.topProducts.filter((p) => !q || p.name.toLowerCase().includes(q));
+  const alerts = stats.alerts.filter((a) => !q || `${a.name} ${a.branch}`.toLowerCase().includes(q));
 
   return (
     <Screen refresh refreshing={refreshing} onRefresh={refresh}>
+      <PageHeader title="Dashboard" subtitle={`${s.businessName} · ${myBranch?.name || 'No branch'}`} />
+      <SearchBar value={search} onChange={setSearch} placeholder="Search dashboard, products, alerts..." />
+      <FilterChips items={[
+        { id: 'all' as const, label: 'All' }, { id: 'alerts' as const, label: 'Stock alerts' },
+        { id: 'notifications' as const, label: 'Notifications' }, { id: 'products' as const, label: 'Top products' },
+      ]} value={filter} onChange={setFilter} />
+      {q && !alerts.length && !notifs.length && !topProducts.length ? (
+        <Empty text="Nothing matches your search" icon="search-outline" />
+      ) : null}
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
           <View style={{ flex: 1 }}>
@@ -107,7 +125,7 @@ export default function HomeScreen() {
               <Image source={{ uri: s.logoUrl }} style={{ width: 64, height: 64, borderRadius: 14 }} resizeMode="contain" />
             ) : (
               <View style={{ width: 64, height: 64, borderRadius: 14, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontSize: 24, fontWeight: '900', color: '#fff' }}>JJ</Text>
+                <Text style={{ fontSize: 24, fontWeight: '900', color: '#fff' }}>MC</Text>
               </View>
             )}
           </View>
@@ -126,6 +144,7 @@ export default function HomeScreen() {
         </Card>
       ) : null}
 
+      {show('stats') ? (<>
       <Row>
         <StatCard label="Today's revenue" value={formatCurrency(stats.todayRevenue, s)} icon="cash-outline" color={colors.primary} onPress={() => nav.navigate('Reports')} />
         <StatCard label="Transactions today" value={String(stats.todayCount)} icon="receipt-outline" color={colors.info} onPress={() => nav.navigate('Sales')} />
@@ -198,9 +217,12 @@ export default function HomeScreen() {
             : <Text style={{ color: colors.sub }}>No sales data yet.</Text>}
       </Card>
 
+      </>) : null}
+
+      {show('products') ? (<>
       <SectionTitle title="Top selling products" />
       <Card>
-        {stats.topProducts.length > 0 ? stats.topProducts.map((p, i) => (
+        {topProducts.length > 0 ? topProducts.map((p, i) => (
           <Row key={p.name} style={{ alignItems: 'center', justifyContent: 'space-between', marginVertical: 5 }}>
             <Row style={{ alignItems: 'center' }}>
               <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
@@ -213,9 +235,12 @@ export default function HomeScreen() {
         )) : <Text style={{ color: colors.sub }}>No sales data yet.</Text>}
       </Card>
 
+      </>) : null}
+
+      {show('alerts') ? (<>
       <SectionTitle title="Stock alerts" />
       <Card>
-        {stats.alerts.length > 0 ? stats.alerts.map((a) => (
+        {alerts.length > 0 ? alerts.map((a) => (
           <View key={a.name} style={{
             padding: 10, borderRadius: 10, marginVertical: 4,
             backgroundColor: a.out ? colors.danger + '11' : colors.warningSoft, borderWidth: 1,
@@ -240,6 +265,9 @@ export default function HomeScreen() {
         )}
       </Card>
 
+      </>) : null}
+
+      {show('notifications') ? (<>
       <SectionTitle title="Recent notifications" action={
         <Button label="View all" variant="subtle" onPress={() => nav.navigate('Notifications')} />
       } />
@@ -257,6 +285,8 @@ export default function HomeScreen() {
           />
         ))
       )}
+
+      </>) : null}
 
       <SectionTitle title="Quick actions" />
       <Card>

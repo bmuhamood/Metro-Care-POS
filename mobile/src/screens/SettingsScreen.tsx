@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, Image, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Input, Button, Row, Divider, SectionTitle, Picker } from '../ui';
-import { api, User } from '../lib/api';
+import { Screen, Card, Input, Button, Row, Divider, SectionTitle, Picker, PageHeader, SearchBar, FilterChips, Empty } from '../ui';
+import { api } from '../lib/api';
+
+type Section = 'all' | 'branch' | 'appearance' | 'business' | 'numbers' | 'password';
 
 export default function SettingsScreen() {
   const { data, saveSettings, saveUser, myBranch, user, catchErr, notify, toast, themeMode, setThemeMode } = useApp();
@@ -20,6 +22,22 @@ export default function SettingsScreen() {
   const [newPw, setNewPw] = useState('');
   const [newPw2, setNewPw2] = useState('');
   const [busyPw, setBusyPw] = useState(false);
+  const [search, setSearch] = useState('');
+  const [section, setSection] = useState<Section>('all');
+
+  const show = (id: Exclude<Section, 'all'>, words: string) => {
+    if (section !== 'all' && section !== id) return false;
+    const q = search.trim().toLowerCase();
+    return !q || words.toLowerCase().includes(q);
+  };
+  const vis = {
+    branch: show('branch', 'my branch assigned branch stock sales expenses credit recorded admin accounts'),
+    appearance: show('appearance', 'appearance light dark theme how the app looks device'),
+    business: show('business', 'business details company logo name address phone email'),
+    numbers: show('numbers', 'numbers preferences tax rate currency low stock threshold receipt footer'),
+    password: show('password', 'my password current new confirm change security'),
+  };
+  const anyShown = Object.values(vis).some(Boolean);
 
   const fp = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -83,6 +101,7 @@ export default function SettingsScreen() {
 
   return (
     <Screen>
+      <PageHeader title="Settings" subtitle={s.businessName} />
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
           <View style={{ flex: 1 }}>
@@ -94,7 +113,16 @@ export default function SettingsScreen() {
           ) : null}
         </Row>
       </Card>
+      <SearchBar value={search} onChange={setSearch} placeholder="Search settings..." />
+      <FilterChips items={[
+        { id: 'all' as const, label: 'All' }, { id: 'branch' as const, label: 'Branch' },
+        { id: 'appearance' as const, label: 'Appearance' }, { id: 'business' as const, label: 'Business' },
+        { id: 'numbers' as const, label: 'Numbers' }, { id: 'password' as const, label: 'Password' },
+      ]} value={section} onChange={setSection} />
+      {!anyShown ? <Empty text="No settings match your search" icon="settings-outline" /> : null}
 
+      {vis.branch ? (
+      <>
       <SectionTitle title="My branch" />
       <Card style={{ justifyContent: undefined }}>
         <Text style={{ color: colors.sub, fontSize: 13, marginBottom: 8 }}>
@@ -109,6 +137,11 @@ export default function SettingsScreen() {
         <Button label="Save my branch" variant="outline" icon="git-branch-outline" onPress={assignMyBranch} loading={savingBranch} />
       </Card>
 
+      </>
+      ) : null}
+
+      {vis.appearance ? (
+      <>
       <SectionTitle title="Appearance" />
       <Card style={{ justifyContent: undefined }}>
         <Text style={{ color: colors.sub, fontSize: 13, marginBottom: 8 }}>Choose how the app looks on this device.</Text>
@@ -124,6 +157,11 @@ export default function SettingsScreen() {
       </Card>
       <Divider />
 
+      </>
+      ) : null}
+
+      {vis.business ? (
+      <>
       <SectionTitle title="Business details" />
       <Card style={{ justifyContent: undefined }}>
         <Button label="Change company logo" variant="outline" icon="image-outline" onPress={pickLogo} />
@@ -136,6 +174,11 @@ export default function SettingsScreen() {
         </Row>
       </Card>
 
+      </>
+      ) : null}
+
+      {vis.numbers ? (
+      <>
       <SectionTitle title="Numbers & preferences" />
       <Card>
         <Row>
@@ -146,9 +189,13 @@ export default function SettingsScreen() {
         <Input label="Receipt footer" value={form.receiptFooter} onChangeText={(t) => fp('receiptFooter', t)} multiline />
       </Card>
 
-      <Button label={busy ? 'Saving…' : 'Save settings'} onPress={save} loading={busy} icon="checkmark" />
+      <Button label={busy ? 'Saving...' : 'Save settings'} onPress={save} loading={busy} icon="checkmark" />
+      </>
+      ) : null}
       <Divider />
 
+      {vis.password ? (
+      <>
       <SectionTitle title="My password" />
       <Card style={{ justifyContent: undefined }}>
         <Input label="Current password" value={curPw} onChangeText={setCurPw} secureTextEntry />
@@ -156,6 +203,8 @@ export default function SettingsScreen() {
         <Input label="Confirm new password" value={newPw2} onChangeText={setNewPw2} secureTextEntry />
         <Button label="Change password" variant="outline" icon="key-outline" onPress={changePw} loading={busyPw} />
       </Card>
+      </>
+      ) : null}
       <Divider />
       <Card>
         <Text style={{ color: colors.sub, fontSize: 13 }}>

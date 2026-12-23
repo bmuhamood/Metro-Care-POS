@@ -1,16 +1,24 @@
-import React, { useState } from 'react';
-import { View, Text } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
-import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty } from '../ui';
+import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, SearchBar, FilterChips, PageHeader, Badge } from '../ui';
 import { uid } from '../lib/api';
 
 export default function CategoriesScreen() {
   const { data, saveCategory, catchErr, toast } = useApp();
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<{ name: string; description: string }>({ name: '', description: '' });
   const [busy, setBusy] = useState(false);
+
+  const list = useMemo(() => data.categories.filter((c) =>
+    (!search.trim() || c.name.toLowerCase().includes(search.toLowerCase()) || c.description.toLowerCase().includes(search.toLowerCase())) &&
+    (filter === 'all' || (filter === 'active') === c.isActive)
+  ).sort((a, b) => a.name.localeCompare(b.name)), [data.categories, search, filter]);
 
   const save = async () => {
     if (!form.name.trim()) { toast('Category name is required'); return; }
@@ -31,17 +39,23 @@ export default function CategoriesScreen() {
 
   return (
     <Screen>
-      <SectionTitle title={`Categories (${data.categories.length})`} action={
+      <PageHeader title="Categories" subtitle={`${data.categories.length} categories`} right={
         <Button label="Add" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', description: '' }); setOpen(true); }} />
       } />
-      {data.categories.length === 0 ? <Empty text="No categories yet" icon="pricetags-outline" /> : null}
-      {data.categories.map((c) => (
+      <SearchBar value={search} onChange={setSearch} placeholder="Search categories..." />
+      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'active' as const, label: 'Active' }, { id: 'inactive' as const, label: 'Inactive' }]} value={filter} onChange={setFilter} />
+      <SectionTitle title={`Results (${list.length})`} />
+      {list.length === 0 ? <Empty text="No categories match your search" icon="pricetags-outline" /> : null}
+      {list.map((c) => (
         <Card key={c.id} style={{ padding: 12 }}>
           <Row style={{ justifyContent: 'space-between' }}>
-            <Text style={{ fontWeight: '700', color: colors.text }}>{c.name}</Text>
-            <Text style={{ color: colors.primary, fontWeight: '700' }} onPress={() => { setEditing(c.id); setForm({ name: c.name, description: c.description }); setOpen(true); }}>Edit</Text>
+            <Text style={{ fontWeight: '700', color: colors.text, flex: 1 }}>{c.name}</Text>
+            <Badge label={c.isActive ? 'Active' : 'Off'} color={c.isActive ? colors.primary : colors.muted} soft />
+            <Pressable onPress={() => { setEditing(c.id); setForm({ name: c.name, description: c.description }); setOpen(true); }} hitSlop={10} style={{ marginLeft: 10 }}>
+              <Ionicons name="create-outline" size={19} color={colors.primary} />
+            </Pressable>
           </Row>
-          {c.description ? <Text style={{ color: colors.sub, fontSize: 13, marginTop: 2 }}>{c.description}</Text> : null}
+          {c.description ? <Text style={{ color: colors.sub, fontSize: 13, marginTop: 4 }}>{c.description}</Text> : null}
         </Card>
       ))}
 

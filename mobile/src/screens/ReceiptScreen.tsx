@@ -7,7 +7,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { useApp } from '../context/AppContext';
 import { RootStackParamList } from '../navigation/AppNavigator';
 import { colors } from '../theme';
-import { Screen, Card, Row, Divider, Button, Empty } from '../ui';
+import { Screen, Card, Row, Divider, Button, Empty, PageHeader, SearchBar } from '../ui';
 import { formatCurrency, formatDateTime, formatDate } from '../lib/format';
 
 export default function ReceiptScreen() {
@@ -16,8 +16,11 @@ export default function ReceiptScreen() {
   const s = data.settings;
   const sale = data.sales.find((x) => x.id === route.params.id);
   const [busyPdf, setBusyPdf] = useState(false);
+  const [search, setSearch] = useState('');
 
   if (!sale) return <Screen><Empty text="Sale not found" icon="receipt-outline" /></Screen>;
+  const q = search.trim().toLowerCase();
+  const items = sale.items.filter((it) => !q || `${getProduct(it.productId)?.name || ''} ${it.quantity} ${formatCurrency(it.unitPrice, s)}`.toLowerCase().includes(q));
 
   const buildHtml = () => {
     const logo = s.logoUrl
@@ -135,6 +138,8 @@ export default function ReceiptScreen() {
 
   return (
     <Screen>
+      <PageHeader title={`Receipt ${sale.invoiceNumber}`} subtitle={`${getBranch(sale.branchId)?.name || '-'} · ${formatDateTime(sale.createdAt)}`} />
+      <SearchBar value={search} onChange={setSearch} placeholder="Search items on this receipt..." />
       <Card>
         <View style={{ alignItems: 'center', marginBottom: 8 }}>
           {s.logoUrl ? (
@@ -164,7 +169,8 @@ export default function ReceiptScreen() {
           <Text style={{ color: colors.text }}>{getUser(sale.userId)?.firstName || user?.firstName || '—'}</Text>
         </Row>
         <Divider />
-        {sale.items.map((it) => (
+        {items.length === 0 ? <Text style={{ color: colors.sub, marginVertical: 6 }}>No items match your search.</Text> : null}
+        {items.map((it) => (
           <Row key={it.id} style={{ justifyContent: 'space-between', marginVertical: 3 }}>
             <Text style={{ flex: 1, color: colors.text }}>
               {getProduct(it.productId)?.name || it.productId}
