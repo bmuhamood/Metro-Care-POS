@@ -98,7 +98,7 @@ export const uploadProductImage = async (file: File, key: string): Promise<strin
   const { error } = await supabase.storage
     .from('product-images')
     .upload(path, file, { upsert: true, contentType: file.type });
-  if (error) throw error;
+  if (error) throw new Error(friendlyDbError(error.message));
   const { data } = supabase.storage.from('product-images').getPublicUrl(path);
   return data.publicUrl;
 };
@@ -246,7 +246,7 @@ const fetchAll = async <T>(table: string, mapper: (row: any) => T): Promise<T[]>
   let query = supabase.from(table).select('*');
   if (tenantId) query = query.eq('tenant_id', tenantId);
   const { data, error } = await query;
-  if (error) throw error;
+  if (error) throw new Error(friendlyDbError(error.message));
   return (data || []).map(mapper);
 };
 
@@ -272,12 +272,11 @@ export const REALTIME_TABLES = [
 ] as const;
 
 const friendlyDbError = (m: string): string => {
+  // Never expose SQL function, table, column or permission names to the user.
+  // Log the technical reason locally for support instead.
   if (/permission denied|not allowed|42501/i.test(m)) {
-    const perm = /not allowed:\s*([^\s)]+)/i.exec(m)?.[1];
-    const table = /permission denied for table (\S+)/i.exec(m)?.[1];
-    const fn = /permission denied for function (\S+)/i.exec(m)?.[1];
-    const what = perm ? ` (missing permission: ${perm})` : table ? ` (protected table: ${table})` : fn ? ` (function: ${fn})` : '';
-    return `You are not allowed to do this${what}. Ask the business owner to check your role and permissions, or renew the subscription if it has expired.`;
+    console.warn('[Metro Care POS] Permission check failed:', m);
+    return 'You do not have permission to complete this action. Ask the business owner to check your role or renew the subscription if it has expired.';
   }
   if (/violates foreign key|duplicate key/i.test(m)) return 'This conflicts with existing data (duplicate or in use).';
   return m;
@@ -444,7 +443,7 @@ export const api = {
       p_branch_ids: user.branchId ? [user.branchId] : [],
       p_permissions: user.permissions || [],
     });
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
     return String(data);
   },
 
@@ -460,15 +459,15 @@ export const api = {
     if (changes.permissions !== undefined) row.permissions = changes.permissions && changes.permissions.length ? changes.permissions : null;
     if (Object.keys(row).length) {
       const { error } = await supabase.from('users').update(row).eq('id', id);
-      if (error) throw error;
+      if (error) throw new Error(friendlyDbError(error.message));
     }
     if (changes.username !== undefined) {
       const { error } = await supabase.rpc('set_user_login', { p_user_id: id, p_new_login: changes.username });
-      if (error) throw error;
+      if (error) throw new Error(friendlyDbError(error.message));
     }
     if (changes.password) {
       const { error } = await supabase.rpc('set_user_password', { p_user_id: id, p_new_password: changes.password });
-      if (error) throw error;
+      if (error) throw new Error(friendlyDbError(error.message));
     }
   },
   async saveBranch(branch: Branch) { await runOps([{ id: opId(), mode: 'upsert', table: 'branches', row: branchToDb(branch) }]); },
@@ -485,15 +484,15 @@ export const api = {
 
   async deleteCategory(id: string) {
     const { error } = await supabase.from('categories').delete().eq('id', id);
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
   },
   async deleteSupplier(id: string) {
     const { error } = await supabase.from('suppliers').delete().eq('id', id);
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
   },
   async deleteCustomer(id: string) {
     const { error } = await supabase.from('customers').delete().eq('id', id);
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
   },
   async saveProduct(product: Product) {
     await runOps([{ id: opId(), mode: 'upsert', table: 'products', row: productToDb(product) }]);
@@ -509,13 +508,13 @@ export const api = {
     guardConfigured();
     const used = async (table: string) => {
       const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq('product_id', id);
-      if (error) throw error;
+      if (error) throw new Error(friendlyDbError(error.message));
       return (count || 0) > 0;
     };
     const hasHistory = (await Promise.all(['sale_items', 'stock_movements', 'transfer_items', 'stock_request_items', 'return_items'].map(used))).some(Boolean);
     if (hasHistory) {
       const { error } = await supabase.from('products').update({ is_active: false }).eq('id', id);
-      if (error) throw error;
+      if (error) throw new Error(friendlyDbError(error.message));
       return 'deactivated';
     }
     // branch_stock is a protected ledger: the server clears it through its own RPCs.
@@ -634,7 +633,7 @@ export const api = {
     handleRequest: (id: string, done: boolean) => api.rpc<void>('platform_handle_request', { p_request: id, p_done: done }),
     createBusiness: (input: Record<string, unknown>) => api.rpc<any>('platform_create_business', { p: input }),
     setSetting: (key: string, value: unknown) => api.rpc<void>('platform_set_setting', { p_key: key, p_value: value }),
-    async plans() { const { data, error } = await supabase.from('subscription_plans').select('*').order('sort_order'); if (error) throw error; return data || []; },
+    async plans() { const { data, error } = await supabase.from('subscription_plans').select('*').order('sort_order'); if (error) throw new Error(friendlyDbError(error.message)); return data || []; },
     async savePlan(plan: Record<string, unknown>) { return api.rpc<void>('platform_save_plan', { p: plan }); },
     async settings() { const { data } = await supabase.from('platform_settings').select('*'); return Object.fromEntries((data || []).map((r: any) => [r.key, r.value])); },
   },
@@ -643,7 +642,7 @@ export const api = {
     if (!costAccess) return;
     const tid = getActiveTenantId();
     const { error } = await supabase.from('product_costs').upsert({ tenant_id: tid, product_id: productId, branch_id: '', buying_price: cost, updated_at: new Date().toISOString() });
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
   },
 
   async saveNotification(notification: Notification) { await runOps([{ id: opId(), mode: 'upsert', table: 'notifications', row: notificationToDb(notification) }]); },
@@ -705,7 +704,7 @@ export const api = {
     });
     if (!error) return true;
     if (/current password is incorrect/i.test(error.message)) return false;
-    throw error;
+    throw new Error(friendlyDbError(error.message));
   },
 
   async saveQuickSaleButton(button: QuickSaleButton) { await runOps([{ id: opId(), mode: 'upsert', table: 'quick_sale_buttons', row: quickButtonToDb(button) }]); },
@@ -719,7 +718,7 @@ export const api = {
     const tid = getActiveTenantId();
     if (!tid) return [];
     const { data, error } = await supabase.from('product_barcodes').select('*').eq('tenant_id', tid);
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
     return (data || []).map((r: any) => ({
       id: String(r.id),
       tenantId: String(r.tenant_id),
@@ -747,11 +746,11 @@ export const api = {
       is_primary: !!input.isPrimary,
       symbology: 'code128',
     });
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
   },
 
   async deleteProductBarcode(id: string): Promise<void> {
     const { error } = await supabase.from('product_barcodes').delete().eq('id', id);
-    if (error) throw error;
+    if (error) throw new Error(friendlyDbError(error.message));
   },
 };

@@ -141,6 +141,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setFlash({ type: 'error', text: "You're offline or the server is unreachable. Please check your connection and try again." });
       return;
     }
+    // Never expose SQL function, table, column or permission names to the user.
+    if (/permission denied|not allowed|\b42501\b/i.test(raw)) {
+      console.warn('[Metro Care POS] Permission check failed:', raw);
+      setFlash({ type: 'error', text: 'You do not have permission to complete this action. Ask the business owner to check your role or renew the subscription if it has expired.' });
+      return;
+    }
+    if (/function\s+(?:public|app)\.[a-z_0-9]+\s*\([^)]*\)\s+(?:does not exist|is not unique)|relation\s+"[^"]+"\s+does not exist/i.test(raw)) {
+      console.warn('[Metro Care POS] Database operation failed:', raw);
+      setFlash({ type: 'error', text: 'This action is temporarily unavailable. Please try again or contact support.' });
+      return;
+    }
     const clean = !raw || raw === '[object Object]' ? msg : raw;
     setFlash({ type: 'error', text: clean || msg || 'Something went wrong. Please try again.' });
   }, []);

@@ -123,11 +123,11 @@ export function parseUnits(text: string, withPrice: boolean, prefix: string): { 
 export function readProductSheet(input: Uint8Array | string, fileName: string): { rows: Record<string, unknown>[]; error?: string } {
   try {
     const wb = typeof input === 'string'
-      ? XLSX.read(input, { type: 'base64' })
-      : XLSX.read(input, { type: 'array' });
+      ? XLSX.read(input, { type: 'base64', raw: true })
+      : XLSX.read(input, { type: 'array', raw: true });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     if (!sheet) return { rows: [], error: 'The file has no worksheet.' };
-    const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false });
+    const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
     if (!raw.length) return { rows: [], error: 'No product rows found in the first sheet.' };
     return { rows: raw };
   } catch (e) {

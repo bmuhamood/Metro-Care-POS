@@ -151,10 +151,8 @@ const dbError = (e: any, context: string) => {
   if (e instanceof Error) return e;
   const msg = String(e?.message || e?.error_description || e?.details || e?.hint || 'Database request failed');
   if (/permission denied|not allowed|42501/i.test(msg)) {
-    const perm = /not allowed:\s*([^\s)]+)/i.exec(msg)?.[1];
-    const table = /permission denied for table (\S+)/i.exec(msg)?.[1];
-    const what = perm ? ` (missing permission: ${perm})` : table ? ` (protected table: ${table})` : '';
-    return new Error(`You are not allowed to do this${what}. Ask the business owner to check your role and permissions, or renew the subscription if it has expired.`);
+    console.warn('[Metro Care POS] Permission check failed:', msg);
+    return new Error('You do not have permission to complete this action. Ask the business owner to check your role or renew the subscription if it has expired.');
   }
   return new Error(`${context}: ${msg}`);
 };
