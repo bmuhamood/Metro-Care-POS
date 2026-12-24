@@ -8,14 +8,14 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.jjfresh.pos",
+      "bundleIdentifier": "com.metrocarepos.pos",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Metro Care POS needs access to your photo library so you can attach product and logo images.",
         "NSCameraUsageDescription": "Metro Care POS uses the camera to scan product barcodes and capture product and logo images."
       }
     },
     "android": {
-      "package": "com.jjfresh.pos",
+      "package": "com.metrocarepos.pos",
       "permissions": [
         "READ_MEDIA_IMAGES",
         "READ_EXTERNAL_STORAGE",

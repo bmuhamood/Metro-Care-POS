@@ -12,6 +12,7 @@ import {
   Trash2,
   Camera,
   Printer,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, snapQty } from '../../data/seedData';
@@ -25,6 +26,8 @@ import { SearchBox, ViewToggle, ViewMode } from '../ui/Toolbar';
 import { ProductThumb } from '../ui/ProductThumb';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { ProductDetails } from './ProductDetails';
+import { ProductBulkImport } from './ProductBulkImport';
+import { ProductCameraCapture } from './ProductCameraCapture';
 import { can } from '../../utils/permissions';
 
 const BarcodeScannerModal = lazy(() => import('../POS/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })));
@@ -58,6 +61,8 @@ export const Products: React.FC = () => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
+  const [showBulkImport, setShowBulkImport] = useState(false);
+  const [showCamera, setShowCamera] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [branchPrices, setBranchPrices] = useState<Record<string, { selling: string; buying: string }>>({});
 
@@ -458,6 +463,14 @@ export const Products: React.FC = () => {
               Print labels
             </button>
             <button
+              onClick={() => setShowBulkImport(true)}
+              title="Import products from CSV or Excel using the Add Product fields"
+              className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-lg transition-colors"
+            >
+              <FileSpreadsheet size={18} />
+              Bulk Import
+            </button>
+            <button
               onClick={() => openModal()}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors"
             >
@@ -734,6 +747,24 @@ export const Products: React.FC = () => {
                         className="hidden"
                       />
                     </label>
+                    <button
+                      type="button"
+                      disabled={isUploadingImage}
+                      onClick={() => setShowCamera(true)}
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold"
+                    >
+                      <Camera size={16} />
+                      Take Photo
+                    </button>
+                    {formData.imageUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setFormData({ ...formData, imageUrl: '' })}
+                        className="text-xs text-red-500 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    ) : null}
                   </div>
                 </div>
                 <div className="sm:col-span-2">
@@ -1054,7 +1085,7 @@ export const Products: React.FC = () => {
                   className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors flex items-center gap-2"
                 >
                   <Save size={18} />
-                  {editingProduct ? 'Update' : 'Add'} Product
+                  {editingProduct ? 'Update Product' : formData.initialStock > 0 ? 'Add Product & Stock' : 'Add Product'}
                 </button>
               </div>
             </form>
@@ -1121,6 +1152,15 @@ export const Products: React.FC = () => {
           setConfirmDeleteId(null);
         }}
       />
+
+      {showCamera && (
+        <ProductCameraCapture
+          onCapture={(file) => handleImageUpload(file)}
+          onClose={() => setShowCamera(false)}
+        />
+      )}
+
+      {showBulkImport && <ProductBulkImport onClose={() => setShowBulkImport(false)} />}
     </div>
   );
 };

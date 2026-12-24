@@ -145,11 +145,17 @@ const withTenant = <T extends object>(row: T): T => {
 };
 const insert = async <T extends object>(table: string, rows: T[]) => {
   const { error } = await supabase.from(table).insert(rows.map(withTenant) as any);
-  if (error) throw error;
+  if (error) throw dbError(error, `Could not save ${table}`);
 };
 const dbError = (e: any, context: string) => {
   if (e instanceof Error) return e;
   const msg = String(e?.message || e?.error_description || e?.details || e?.hint || 'Database request failed');
+  if (/permission denied|not allowed|42501/i.test(msg)) {
+    const perm = /not allowed:\s*([^\s)]+)/i.exec(msg)?.[1];
+    const table = /permission denied for table (\S+)/i.exec(msg)?.[1];
+    const what = perm ? ` (missing permission: ${perm})` : table ? ` (protected table: ${table})` : '';
+    return new Error(`You are not allowed to do this${what}. Ask the business owner to check your role and permissions, or renew the subscription if it has expired.`);
+  }
   return new Error(`${context}: ${msg}`);
 };
 const upsert = async <T extends object>(table: string, row: T) => {
@@ -335,6 +341,41 @@ export const api = {
       items: items ? items.map((i) => ({ sale_item_id: i.saleItemId, qty: i.qty })) : null,
     } });
     if (error) throw dbError(error, 'Could not process return');
+  },
+
+  /** Server-side atomic stock receipt (same RPC as web Add Stock). */
+  async receiveStock(input: { branchId: string; items: { productId: string; qty: number; unitCost?: number }[]; reference?: string }) {
+    const tenantId = getActiveTenantId();
+    if (!tenantId) throw new Error('No active business');
+    const { error } = await supabase.rpc('receive_stock', { p: {
+      tenant_id: tenantId, branch_id: input.branchId, reference: input.reference || 'Mobile stock addition',
+      client_ref: `rcv-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      items: input.items.map((i) => ({ product_id: i.productId, qty: i.qty, ...(i.unitCost != null ? { unit_cost: i.unitCost } : {}) })),
+    } });
+    if (error) throw dbError(error, 'Could not add stock');
+  },
+
+  /** Server-side atomic stock adjustment (same RPC as web Stock Management). */
+  async adjustStockRPC(input: { branchId: string; productId: string; mode: 'set' | 'add' | 'reduce' | 'wastage' | 'opening'; qty: number; reason: string }) {
+    const tenantId = getActiveTenantId();
+    if (!tenantId) throw new Error('No active business');
+    const { error } = await supabase.rpc('adjust_stock', { p: {
+      tenant_id: tenantId, branch_id: input.branchId, product_id: input.productId,
+      mode: input.mode, qty: input.qty, reason: input.reason,
+      client_ref: `adj-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    } });
+    if (error) throw dbError(error, 'Could not adjust stock');
+  },
+
+  /** Server-side atomic transfer completion (updates both branches + ledger). */
+  async completeTransferRPC(input: { transferId: string; received: Record<string, number> }) {
+    const tenantId = getActiveTenantId();
+    if (!tenantId) throw new Error('No active business');
+    const { error } = await supabase.rpc('complete_transfer', { p: {
+      tenant_id: tenantId, transfer_id: input.transferId, received: input.received,
+      client_ref: `tr-${input.transferId}-${Date.now()}`,
+    } });
+    if (error) throw dbError(error, 'Could not complete transfer');
   },
 
   async mySubscription(): Promise<any> {

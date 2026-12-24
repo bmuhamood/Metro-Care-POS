@@ -74,6 +74,7 @@ interface Ctx {
   completeSale: (p: CompleteSaleParams) => Promise<Sale>;
   returnSale: (saleId: string, reason: string, items?: { saleItemId: string; qty: number }[]) => Promise<void>;
   adjustStock: (productId: string, delta: number, reason: string) => Promise<void>;
+  addStockToProduct: (productId: string, qty: number, branchId: string, reason?: string) => Promise<void>;
   createTransfer: (toBranchId: string, items: TransferItem[], notes: string) => Promise<void>;
   completeTransfer: (id: string, received: Record<string, number>) => Promise<void>;
   addStockRequest: (items: { productId: string; quantity: number }[], notes: string) => Promise<void>;
@@ -396,25 +397,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const myBranchName = (me: User) => dataRef.current.branches.find((b) => b.id === me.branchId)?.name || '';
 
-  // ---------- STOCK ----------
+  // ---------- STOCK (server-side atomic RPCs, same as web) ----------
   const adjustStock = useCallback(async (productId: string, delta: number, reason: string) => {
     const me = userRef.current;
     if (!me) throw new Error('Not logged in');
+    requireWritable();
     const branchId = requireBranch(me);
     const mbrName = dataRef.current.branches.find((b) => b.id === branchId)?.name || '';
-    const existing = dataRef.current.branchStocks.find((s) => s.productId === productId && s.branchId === branchId);
-    const prev = existing?.quantity || 0;
-    const next = Math.max(0, prev + delta);
-    const stockRow: BranchStock = { id: existing ? existing.id : uid('bst'), productId, branchId, quantity: next, lastUpdated: todayISO() };
-    const mov: StockMovement = { id: uid('smv'), productId, branchId, movementType: delta > 0 ? 'adjustment_in' : 'adjustment_out', quantity: Math.abs(delta), previousStock: prev, newStock: next, reason, userId: me.id, createdAt: todayISO() };
-    const stocks = dataRef.current.branchStocks.filter((s) => s.id !== stockRow.id);
-    push('branchStocks', [...stocks, stockRow]);
-    push('stockMovements', [mov, ...dataRef.current.stockMovements]);
-    await Promise.all([api.saveStock(stockRow), api.saveMovement(mov)]);
+    await api.adjustStockRPC({
+      branchId, productId,
+      mode: delta >= 0 ? 'add' : 'reduce',
+      qty: Math.abs(delta),
+      reason,
+    });
+    try { await loadData(); } catch { /* keep going */ }
     const p = byId(dataRef.current.products)[productId];
-    if (p && next <= p.minimumStock) saveNotification('low-stock', 'Low stock', `${p.name} in ${mbrName} is now ${next} (min ${p.minimumStock}).`, branchId);
     saveAudit('adjust_stock', 'stock', `Adjusted ${p?.name || productId} by ${delta} in ${mbrName} (${reason})`);
-  }, [push, saveAudit, catchErr, saveNotification, requireBranch]);
+  }, [loadData, saveAudit, requireBranch, requireWritable]);
+
+  const addStockToProduct = useCallback(async (productId: string, qty: number, branchId: string, reason = 'Stock added from product form') => {
+    requireWritable();
+    if (!(qty > 0)) throw new Error('Enter a quantity greater than zero');
+    if (!branchId) throw new Error('Choose a branch for this stock');
+    await api.receiveStock({ branchId, items: [{ productId, qty }], reference: reason });
+    try { await loadData(); } catch { /* keep going */ }
+    const p = byId(dataRef.current.products)[productId];
+    const mbrName = dataRef.current.branches.find((b) => b.id === branchId)?.name || branchId;
+    saveAudit('receive_stock', 'stock', `Added ${qty} ${p?.baseUnit || 'unit(s)'} of ${p?.name || productId} to ${mbrName}`);
+  }, [loadData, saveAudit, requireWritable]);
 
   // ---------- TRANSFERS ----------
   const createTransfer = useCallback(async (toBranchId: string, items: TransferItem[], notes: string) => {
@@ -431,31 +441,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const completeTransfer = useCallback(async (id: string, received: Record<string, number>) => {
     const me = userRef.current;
     if (!me) throw new Error('Not logged in');
+    requireWritable();
     const t = dataRef.current.stockTransfers.find((x) => x.id === id);
     if (!t) throw new Error('Transfer not found');
-    const nextItems = t.items.map((i) => ({ ...i, receivedQuantity: received[i.productId] ?? i.quantity }));
-    const updated: StockTransfer = { ...t, items: nextItems, status: 'completed', completedAt: todayISO() };
-    push('stockTransfers', dataRef.current.stockTransfers.map((x) => x.id === id ? updated : x));
-
-    const transferBranch = t.toBranchId;
-    for (const item of nextItems) {
-      const qty = item.receivedQuantity ?? item.quantity;
-      if (qty <= 0) continue;
-      const fromRow = dataRef.current.branchStocks.find((s) => s.productId === item.productId && s.branchId === t.fromBranchId);
-      const toRow = dataRef.current.branchStocks.find((s) => s.productId === item.productId && s.branchId === transferBranch);
-      const fromPrev = fromRow?.quantity || 0;
-      const addToRow: BranchStock = { id: toRow ? toRow.id : uid('bst'), productId: item.productId, branchId: transferBranch, quantity: (toRow?.quantity || 0) + qty, lastUpdated: todayISO() };
-      const stocks = dataRef.current.branchStocks.filter((s) => s.id !== addToRow.id);
-      push('branchStocks', [...stocks, addToRow]);
-      api.saveStock(addToRow).catch(() => {});
-      if (fromRow) {
-        push('branchStocks', dataRef.current.branchStocks.map((s) => s.id === fromRow.id ? { ...s, quantity: Math.max(0, fromPrev - qty), lastUpdated: todayISO() } : s));
-        api.saveStock({ ...fromRow, quantity: Math.max(0, fromPrev - qty), lastUpdated: todayISO() }).catch(() => {});
-      }
-    }
-    await api.saveTransfer(updated);
+    await api.completeTransferRPC({ transferId: id, received });
+    try { await loadData(); } catch { /* keep going */ }
     saveAudit('complete', 'transfers', `Completed transfer ${id.slice(-6)}`);
-  }, [push, saveAudit, catchErr]);
+  }, [loadData, saveAudit, requireWritable]);
 
   // ---------- STOCK REQUESTS ----------
   const addStockRequest = useCallback(async (items: { productId: string; quantity: number }[], notes: string) => {
@@ -486,18 +478,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const updated: StockRequest = { ...req, items, status: 'approved', approvedBy: me?.id, approvedAt: todayISO(), updatedAt: todayISO() };
     push('stockRequests', dataRef.current.stockRequests.map((x) => x.id === id ? updated : x));
     let totalCost = 0;
-    for (const it of items) {
+    const received = items.filter((it) => (it.approvedQuantity || 0) > 0).map((it) => {
       const qty = it.approvedQuantity || 0;
-      if (qty <= 0) continue;
       totalCost += it.unitCost * qty;
-      const row = dataRef.current.branchStocks.find((s) => s.productId === it.productId && s.branchId === req.branchId);
-      const nr: BranchStock = { id: row ? row.id : uid('bst'), productId: it.productId, branchId: req.branchId, quantity: (row?.quantity || 0) + qty, lastUpdated: todayISO() };
-      push('branchStocks', [...dataRef.current.branchStocks.filter((s) => s.id !== nr.id), nr]);
-      api.saveStock(nr).catch(() => {});
+      return { productId: it.productId, qty };
+    });
+    await api.saveRequest(updated);
+    if (received.length) {
+      await api.receiveStock({ branchId: req.branchId, items: received, reference: `Approved ${req.requestNumber}` });
     }
     const addition: StockAddition = { id: uid('add'), requestId: req.id, branchId: req.branchId, addedBy: me?.id || '', items, totalCost, addedAt: todayISO() };
     push('stockAdditions', [addition, ...dataRef.current.stockAdditions]);
-    await Promise.all([api.saveRequest(updated), api.saveAddition(addition)]);
+    await api.saveAddition(addition);
     saveNotification('stock-request', 'Request approved', `${req.requestNumber} was approved.`, req.branchId);
     saveAudit('approve', 'stock-requests', `Approved ${req.requestNumber}`);
   }, [push, saveAudit, saveNotification]);
@@ -598,7 +590,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     outstandingCredit, hasPerm, themeMode, setThemeMode,
     subscription, subscriptionWarning, subscriptionBlocked: subscription?.writable === false, refreshSubscription, submitPayment,
     saveProduct, saveCategory, saveSupplier, saveCustomer, saveUser, saveSettings, completeSale, returnSale,
-    adjustStock, createTransfer, completeTransfer, addStockRequest, approveStockRequest,
+    adjustStock, addStockToProduct, createTransfer, completeTransfer, addStockRequest, approveStockRequest,
     rejectStockRequest, addExpense, deleteExpense, payCredit, addCapital, markAllNotificationsRead,
   };
 

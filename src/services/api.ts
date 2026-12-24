@@ -58,12 +58,12 @@ const runOps = async (ops: PendingOp[]) => {
   for (const op of ops) {
     if (op.mode === 'delete') {
       const { error } = await supabase.from(op.table).delete().eq(op.column!, op.value);
-      if (error) throw error;
+      if (error) throw new Error(friendlyDbError(error.message));
     } else {
       const tenantId = getActiveTenantId();
       const row = tenantId && op.row && op.row.tenant_id === undefined ? { ...op.row, tenant_id: tenantId } : op.row!;
       const { error } = await supabase.from(op.table).upsert(row);
-      if (error) throw error;
+      if (error) throw new Error(friendlyDbError(error.message));
     }
   }
 };
@@ -272,7 +272,13 @@ export const REALTIME_TABLES = [
 ] as const;
 
 const friendlyDbError = (m: string): string => {
-  if (/permission denied|not allowed|42501/i.test(m)) return m.replace(/^.*?(not allowed:.*)$/i, 'You are not allowed to do this ($1)').replace(/^permission denied.*/i, 'You are not allowed to do this.');
+  if (/permission denied|not allowed|42501/i.test(m)) {
+    const perm = /not allowed:\s*([^\s)]+)/i.exec(m)?.[1];
+    const table = /permission denied for table (\S+)/i.exec(m)?.[1];
+    const fn = /permission denied for function (\S+)/i.exec(m)?.[1];
+    const what = perm ? ` (missing permission: ${perm})` : table ? ` (protected table: ${table})` : fn ? ` (function: ${fn})` : '';
+    return `You are not allowed to do this${what}. Ask the business owner to check your role and permissions, or renew the subscription if it has expired.`;
+  }
   if (/violates foreign key|duplicate key/i.test(m)) return 'This conflicts with existing data (duplicate or in use).';
   return m;
 };
@@ -512,11 +518,11 @@ export const api = {
       if (error) throw error;
       return 'deactivated';
     }
-    await runOps([
-      { id: opId(), mode: 'delete', table: 'branch_stock', column: 'product_id', value: id },
-      { id: opId(), mode: 'delete', table: 'products', column: 'id', value: id },
-    ]);
-    return 'deleted';
+    // branch_stock is a protected ledger: the server clears it through its own RPCs.
+    // Deactivating keeps history intact and never fails with a permission error.
+    const { error } = await supabase.from('products').update({ is_active: false }).eq('id', id);
+    if (error) throw new Error(friendlyDbError(error.message));
+    return 'deactivated';
   },
 
   async saveTransfer(transfer: StockTransfer) {

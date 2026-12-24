@@ -16,6 +16,7 @@ export function registerScannerFallback(fn: (() => Promise<string | null>) | nul
 function isMissingModuleError(e: unknown): boolean {
   const msg = String(e instanceof Error ? e.message : e || '').toLowerCase();
   return msg.includes('google play') || msg.includes('ml kit') || msg.includes('barcode scanner is not available')
+    || msg.includes('barcode scanning failed') || msg.includes('scanning failed')
     || msg.includes('unavailable') || msg.includes('module not found') || msg.includes('not supported');
 }
 
@@ -23,8 +24,8 @@ function friendlyScanError(e: unknown): Error {
   const raw = e instanceof Error ? e.message : (typeof e === 'string' ? e : JSON.stringify(e || {}));
   const msg = String(raw || '').toLowerCase();
   if (msg.includes('permission')) return new Error('Camera permission was denied. Open phone Settings and allow Camera for Metro Care POS, then try again.');
-  if (msg.includes('google play') || msg.includes('ml kit') || msg.includes('barcode scanner is not available') || msg.includes('unavailable')) {
-    return new Error('This phone cannot open the built-in barcode scanner (Google Play Services/ML Kit missing). Update Google Play Services and try again.');
+  if (msg.includes('google play') || msg.includes('ml kit') || msg.includes('barcode scanner is not available') || msg.includes('unavailable') || msg.includes('scanning failed')) {
+    return new Error('The built-in Google barcode scanner is unavailable on this phone. Update Google Play Services, or use the in-app camera scanner.');
   }
   if (msg.includes('cancel')) return new Error('CANCELLED');
   return new Error(raw && raw !== '{}' && raw !== '[object Object]' ? raw : 'Could not open the camera scanner. Please allow camera permission and try again.');
@@ -40,8 +41,12 @@ export async function scanBarcode(): Promise<string | null> {
     if (!perm.granted) perm = await Camera.requestCameraPermissionsAsync();
     if (!perm.granted) throw new Error('Camera permission was denied. Open phone Settings and allow Camera for Metro Care POS, then try again.');
 
+    // Prefer the bundled ML Kit camera scanner: it does not depend on the
+    // Google Play Services "Code Scanner" module, which commonly fails with
+    // "Barcode scanning failed" on phones where that module is missing/blocked.
+    if (fallbackScanner) return fallbackScanner();
+
     const available = (CameraView as any).isModernBarcodeScannerAvailable;
-    if (available === false && fallbackScanner) return fallbackScanner();
     if (available === false) {
       throw new Error('This phone cannot open the built-in barcode scanner (Google Play Services/ML Kit missing). Update Google Play Services and try again.');
     }

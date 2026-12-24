@@ -2,12 +2,19 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, Image, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
 import { Screen, Card, Row, Input, Button, Sheet, Picker, SectionTitle, Empty, Badge, SearchBar, FilterChips, PageHeader, InfoBanner, Divider } from '../ui';
 import { formatCurrency } from '../lib/format';
-import { api, uid, Product } from '../lib/api';
+import { api, uid, Product, Category, Supplier } from '../lib/api';
 import { scanBarcode } from '../lib/barcodeScanner';
+import {
+  IMPORT_COLUMNS, IMPORT_TEMPLATE_CSV, IMPORT_UNITS_HELP,
+  ParsedProductRow, parseProductRows, readProductSheet,
+} from '../lib/productImport';
 
 const BASE_UNITS = ['piece', 'kg', 'g', 'l', 'ml', 'm', 'cm'];
 const KG_PRESETS = [
@@ -24,7 +31,7 @@ const KG_PRESETS = [
 type Filter = 'all' | 'in_stock' | 'low' | 'active' | 'inactive';
 
 export default function ProductsScreen() {
-  const { data, getStock, saveProduct, catchErr, toast, refresh } = useApp();
+  const { data, getStock, saveProduct, addStockToProduct, catchErr, toast, refresh } = useApp();
   const s = data.settings;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -38,6 +45,14 @@ export default function ProductsScreen() {
   const [pkgCode, setPkgCode] = useState('');
   const [pkgUnitId, setPkgUnitId] = useState('');
   const [pkgBusy, setPkgBusy] = useState(false);
+  const [stockQty, setStockQty] = useState('');
+  const [stockBranchId, setStockBranchId] = useState('');
+  const [stockBusy, setStockBusy] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [importRows, setImportRows] = useState<ParsedProductRow[]>([]);
+  const [importFileName, setImportFileName] = useState('');
+  const [importResult, setImportResult] = useState<{ ok: number; failed: string[] } | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   const scanInto = async (target: 'barcode' | 'pkg') => {
     setScanning(true);
@@ -71,18 +86,20 @@ export default function ProductsScreen() {
     })
     .sort((a, b) => a.name.localeCompare(b.name)), [data.products, data.productBarcodes, data.categories, search, filter, catId, getStock]);
 
+  const defaultBranchId = () => data.branches.find((b) => b.id === (data.settings as any).defaultBranchId)?.id || data.branches[0]?.id || '';
   const reset = () => {
     setOpen(false); setEditing(null); setForm({}); setImage(null); setPkgCode(''); setPkgUnitId('');
+    setStockQty(''); setStockBranchId('');
   };
   const openNew = () => {
     setEditing(null);
     setForm({ isActive: true, baseUnit: 'piece', sellingUnits: [], purchaseUnits: [], vatPercent: s.taxRate, minimumStock: s.lowStockThreshold, sellingPrice: '', buyingPrice: '' });
-    setImage(null); setPkgCode(''); setOpen(true);
+    setImage(null); setPkgCode(''); setStockQty(''); setStockBranchId(defaultBranchId()); setOpen(true);
   };
   const openEdit = (p: Product) => {
     setEditing(p.id);
     setForm({ ...p, baseUnit: p.baseUnit || 'piece', sellingUnits: p.sellingUnits || [], purchaseUnits: p.purchaseUnits || [] });
-    setImage(null); setPkgCode(''); setOpen(true);
+    setImage(null); setPkgCode(''); setStockQty(''); setStockBranchId(defaultBranchId()); setOpen(true);
   };
   const fp = (k: string, v: any) => setForm((f: any) => ({ ...f, [k]: v }));
 
@@ -105,7 +122,21 @@ export default function ProductsScreen() {
     }
   };
 
-  const save = async () => {
+  const takePhoto = async () => {
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) { toast('Camera permission is needed to take a product photo. Allow it in phone Settings.', 'error'); return; }
+      const res = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, allowsEditing: true });
+      if (!res.canceled && res.assets[0]) {
+        const a = res.assets[0];
+        setImage({ uri: a.uri, name: a.fileName || `product-${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
+      }
+    } catch (e) {
+      catchErr(e, 'Could not open the camera');
+    }
+  };
+
+  const save = async (withStock = false) => {
     if (!form.name) { toast('Product name is required'); return; }
     setBusy(true);
     try {
@@ -131,13 +162,140 @@ export default function ProductsScreen() {
           factorToBase: Number(u.factorToBase) > 0 ? Number(u.factorToBase) : 1,
         })),
       };
+      if (withStock) {
+        const qty = Number(stockQty);
+        if (!(qty > 0)) { toast('Enter an initial stock quantity greater than zero'); return; }
+        if (!stockBranchId) { toast('Choose the branch for initial stock'); return; }
+      }
       await saveProduct(product, image || undefined);
+      if (withStock) {
+        await addStockToProduct(product.id, Number(stockQty), stockBranchId, 'Initial stock on product creation');
+        toast(`${product.name} saved with ${stockQty} in stock`, 'success');
+      } else {
+        toast(`${product.name} saved`, 'success');
+      }
       reset();
     } catch (e) {
       catchErr(e, 'Could not save product');
     } finally {
       setBusy(false);
     }
+  };
+
+  const submitStock = async () => {
+    if (!editing) return;
+    const qty = Number(stockQty);
+    if (!(qty > 0)) { toast('Enter a quantity greater than zero'); return; }
+    if (!stockBranchId) { toast('Choose a branch for this stock'); return; }
+    setStockBusy(true);
+    try {
+      await addStockToProduct(editing, qty, stockBranchId, 'Stock added from product form');
+      toast(`Added ${qty} ${(form.baseUnit || 'unit') + (qty === 1 ? '' : 's')} to stock`, 'success');
+      setStockQty('');
+    } catch (e) {
+      catchErr(e, 'Could not add stock');
+    } finally {
+      setStockBusy(false);
+    }
+  };
+
+  const downloadTemplate = async () => {
+    try {
+      const path = `${FileSystem.cacheDirectory || ''}metro-care-products-template.csv`;
+      await FileSystem.writeAsStringAsync(path, '\uFEFF' + IMPORT_TEMPLATE_CSV, { encoding: FileSystem.EncodingType.UTF8 });
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: 'text/csv', dialogTitle: 'Product import template' });
+      else toast('Template saved to device cache: ' + path, 'success');
+    } catch (e) {
+      catchErr(e, 'Could not share template');
+    }
+  };
+
+  const pickImportFile = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['text/csv', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '*/*'],
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      const asset = res.assets[0];
+      setImportFileName(asset.name || 'products');
+      setImportResult(null);
+      const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const sheet = readProductSheet(base64, asset.name || 'products');
+      if (sheet.error) { toast(sheet.error, 'error'); setImportRows([]); return; }
+      const defaultBranch = data.branches.find((b) => b.id === defaultBranchId())?.name || data.branches[0]?.name || '';
+      setImportRows(parseProductRows(sheet.rows, defaultBranch, s.taxRate));
+    } catch (e) {
+      catchErr(e, 'Could not read the selected file');
+    }
+  };
+
+  const runBulkImport = async () => {
+    const valid = importRows.filter((r) => r.rowNumber > 0 && r.errors.length === 0);
+    if (!valid.length) return;
+    setImportBusy(true);
+    const failed: string[] = [];
+    let ok = 0;
+    const catMap = new Map(data.categories.map((c) => [c.name.trim().toLowerCase(), c]));
+    const supMap = new Map(data.suppliers.map((x) => [x.name.trim().toLowerCase(), x]));
+    const branchMap = new Map(data.branches.map((b) => [b.name.trim().toLowerCase(), b]));
+    const seenSku = new Set(data.products.map((p) => p.sku.trim().toLowerCase()));
+    const seenName = new Set(data.products.map((p) => p.name.trim().toLowerCase()));
+
+    for (const r of valid) {
+      try {
+        const sku = r.sku || `SKU-${Math.floor(100000 + Math.random() * 900000)}`;
+        if (seenSku.has(sku.toLowerCase()) || seenName.has(r.name.toLowerCase())) {
+          failed.push(`Row ${r.rowNumber}: "${r.name}" skipped — duplicate SKU or name`);
+          continue;
+        }
+        let categoryId = '';
+        if (r.categoryName) {
+          const key = r.categoryName.toLowerCase();
+          let cat: Category | undefined = catMap.get(key);
+          if (!cat) {
+            cat = { id: uid('cat'), name: r.categoryName, description: '', isActive: true };
+            await api.saveCategory(cat);
+            catMap.set(key, cat);
+          }
+          categoryId = cat.id;
+        }
+        let supplierId = '';
+        if (r.supplierName) {
+          const key = r.supplierName.toLowerCase();
+          let sup: Supplier | undefined = supMap.get(key);
+          if (!sup) {
+            sup = { id: uid('sup'), name: r.supplierName, contactPerson: '', phone: '', email: '', address: '', isActive: true, createdAt: new Date().toISOString() };
+            await api.saveSupplier(sup);
+            supMap.set(key, sup);
+          }
+          supplierId = sup.id;
+        }
+        const product: Product = {
+          id: uid('prod'), name: r.name, sku, barcode: r.barcode,
+          categoryId, supplierId, description: r.description,
+          buyingPrice: r.buyingPrice, sellingPrice: r.sellingPrice,
+          vatPercent: r.vatPercent, minimumStock: r.minimumStock,
+          expiryDate: r.expiryDate, imageUrl: r.imageUrl, isActive: r.isActive,
+          createdAt: new Date().toISOString(), baseUnit: r.baseUnit,
+          sellingUnits: r.sellingUnits, purchaseUnits: r.purchaseUnits,
+        };
+        await saveProduct(product);
+        if (r.initialStock > 0) {
+          const branch = branchMap.get(r.branchName.toLowerCase()) || data.branches.find((b) => b.id === defaultBranchId()) || data.branches[0];
+          if (!branch) throw new Error('No branch available for initial stock');
+          await addStockToProduct(product.id, r.initialStock, branch.id, 'Initial stock on bulk product import');
+        }
+        seenSku.add(sku.toLowerCase()); seenName.add(r.name.toLowerCase());
+        ok++;
+      } catch (e) {
+        failed.push(`Row ${r.rowNumber}: ${e instanceof Error ? e.message : 'Import failed'}`);
+      }
+    }
+    try { await refresh(); } catch {}
+    setImportResult({ ok, failed });
+    setImportBusy(false);
+    if (ok > 0) toast(`Imported ${ok} product${ok === 1 ? '' : 's'}`, 'success');
   };
 
   const pkgRows = editing ? data.productBarcodes.filter((b) => b.productId === editing) : [];
@@ -185,7 +343,10 @@ export default function ProductsScreen() {
   return (
     <Screen>
       <PageHeader title="Products" subtitle={`${data.products.length} products • barcode, units and package prices`} right={
-        <Button label="Add" variant="outline" icon="add" onPress={openNew} />
+        <Row>
+          <Button label="Import" variant="outline" icon="document-outline" onPress={() => { setImportRows([]); setImportResult(null); setShowImport(true); }} style={{ marginRight: 8, paddingHorizontal: 12 }} />
+          <Button label="Add" variant="outline" icon="add" onPress={openNew} style={{ paddingHorizontal: 12 }} />
+        </Row>
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search name, SKU or barcode..." />
       <FilterChips items={filters} value={filter} onChange={setFilter} />
@@ -233,7 +394,14 @@ export default function ProductsScreen() {
 
       <Sheet visible={open} title={editing ? 'Edit product' : 'New product'} onClose={reset}>
         <Card style={{ borderWidth: 0, padding: 0 }}>
-          <Button label="Choose product image" variant="outline" icon="image-outline" onPress={pickImage} />
+          <Row>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Button label="Take photo" variant="primary" icon="camera-outline" onPress={takePhoto} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button label="Choose image" variant="outline" icon="image-outline" onPress={pickImage} />
+            </View>
+          </Row>
           {(image || form.imageUrl) ? (
             <Row style={{ marginTop: 10 }}>
               <Image source={{ uri: image?.uri || form.imageUrl }} style={{ width: 64, height: 64, borderRadius: 10 }} resizeMode="cover" />
@@ -360,9 +528,56 @@ export default function ProductsScreen() {
             </>
           ) : null}
 
+          <Divider />
+          <SectionTitle title={editing ? 'Add stock now' : 'Initial stock (optional)'} />
+          <Row>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Input label={`Quantity in ${(form.baseUnit || 'piece').toUpperCase()}`} placeholder="0" keyboardType="decimal-pad" value={stockQty} onChangeText={setStockQty} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Picker label="Branch" value={stockBranchId} options={data.branches.map((b) => ({ label: b.name, value: b.id }))} onChange={setStockBranchId} />
+            </View>
+          </Row>
+          {editing ? (
+            <Button label={stockBusy ? 'Adding...' : 'Add stock'} variant="success" icon="add-circle-outline" loading={stockBusy} onPress={submitStock} style={{ marginBottom: 8 }} />
+          ) : null}
           <Input label="Expiry date (optional)" placeholder="YYYY-MM-DD" value={form.expiryDate || ''} onChangeText={(t) => fp('expiryDate', t)} />
           <Input label="Description" multiline value={form.description || ''} onChangeText={(t) => fp('description', t)} />
-          <Button label={busy ? 'Saving...' : 'Save product'} onPress={save} loading={busy} icon="checkmark" />
+          {Number(stockQty) > 0 ? (
+            <Button label={busy ? 'Saving...' : 'Save product & add stock'} variant="success" onPress={() => save(true)} loading={busy} icon="add-circle-outline" style={{ marginBottom: 8 }} />
+          ) : null}
+          <Button label={busy ? 'Saving...' : 'Save product'} onPress={() => save(false)} loading={busy} icon="checkmark" />
+        </Card>
+      </Sheet>
+
+      <Sheet visible={showImport} title="Bulk import products" onClose={() => setShowImport(false)}>
+        <Card style={{ borderWidth: 0, padding: 0 }}>
+          <InfoBanner text={`CSV / Excel using the Add Product fields: ${IMPORT_COLUMNS.join(', ')}. ${IMPORT_UNITS_HELP}`} />
+          <Button label="Download CSV template" variant="outline" icon="download-outline" onPress={downloadTemplate} style={{ marginBottom: 8 }} />
+          <Button label="Choose CSV / Excel file" variant="primary" icon="document-outline" onPress={pickImportFile} style={{ marginBottom: 10 }} />
+          {importFileName ? <Text style={{ color: colors.sub, fontSize: 12, marginBottom: 8 }}>File: {importFileName}</Text> : null}
+          {importRows.length > 0 ? (
+            <>
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13, marginBottom: 6 }}>
+                {importRows.length} rows · {importRows.filter((r) => !r.errors.length).length} ready · {importRows.filter((r) => r.errors.length).length} with errors
+              </Text>
+              {importRows.slice(0, 8).map((r) => (
+                <View key={r.rowNumber} style={{ backgroundColor: r.errors.length ? colors.dangerSoft : colors.bg, borderRadius: 8, padding: 8, marginBottom: 6 }}>
+                  <Text style={{ color: colors.text, fontWeight: '700', fontSize: 12 }}>
+                    Row {r.rowNumber}: {r.name || '(no name)'} · {r.sellingPrice}
+                  </Text>
+                  {r.errors.length ? <Text style={{ color: colors.danger, fontSize: 11, marginTop: 2 }}>{r.errors.join('; ')}</Text> : null}
+                </View>
+              ))}
+              {importRows.length > 8 ? <Text style={{ color: colors.muted, fontSize: 11 }}>Showing first 8 rows…</Text> : null}
+              <Button label={importBusy ? 'Importing...' : `Import ${importRows.filter((r) => !r.errors.length).length} products`}
+                variant="success" icon="checkmark" loading={importBusy} onPress={runBulkImport} style={{ marginTop: 8 }} />
+            </>
+          ) : null}
+          {importResult ? (
+            <InfoBanner tone={importResult.failed.length ? 'warning' : 'success'}
+              text={`${importResult.ok} imported.${importResult.failed.length ? ' Skipped: ' + importResult.failed.slice(0, 5).join(' | ') : ''}`} />
+          ) : null}
         </Card>
       </Sheet>
     </Screen>
