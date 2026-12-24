@@ -143,7 +143,17 @@ const withTenant = <T extends object>(row: T): T => {
   const t = getActiveTenantId();
   return t && (row as any).tenant_id === undefined ? { ...row, tenant_id: t } : row;
 };
+const assertSession = async () => {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error('Your sign-in has expired. Please sign in again.');
+};
+/** All RPCs run as an authenticated user; an expired session would otherwise fail as anonymous. */
+const rpcCall = async (fn: string, args: Record<string, unknown>) => {
+  await assertSession();
+  return supabase.rpc(fn as never, args as never);
+};
 const insert = async <T extends object>(table: string, rows: T[]) => {
+  await assertSession();
   const { error } = await supabase.from(table).insert(rows.map(withTenant) as any);
   if (error) throw dbError(error, `Could not save ${table}`);
 };
@@ -152,15 +162,17 @@ const dbError = (e: any, context: string) => {
   const msg = String(e?.message || e?.error_description || e?.details || e?.hint || 'Database request failed');
   if (/permission denied|not allowed|42501/i.test(msg)) {
     console.warn('[Metro Care POS] Permission check failed:', msg);
-    return new Error('You do not have permission to complete this action. Ask the business owner to check your role or renew the subscription if it has expired.');
+    return new Error('Your sign-in may have expired, or you do not have permission for this action. Please sign in again; if it still fails, ask the business owner to check your role or renew the subscription.');
   }
   return new Error(`${context}: ${msg}`);
 };
 const upsert = async <T extends object>(table: string, row: T) => {
+  await assertSession();
   const { error } = await supabase.from(table).upsert(withTenant(row) as any);
   if (error) throw dbError(error, `Could not save ${table}`);
 };
 const del = async (table: string, column: string, value: string) => {
+  await assertSession();
   const { error } = await supabase.from(table).delete().eq(column as never, value);
   if (error) throw dbError(error, `Could not delete from ${table}`);
 };
@@ -193,7 +205,7 @@ export const api = {
 
   /** Changes the signed-in user's own password; the current password is verified on the server. */
   async changePassword(userId: string, current: string, next: string) {
-    const { error } = await supabase.rpc('set_user_password', { p_user_id: userId, p_new_password: next, p_old_password: current });
+    const { error } = await rpcCall('set_user_password', { p_user_id: userId, p_new_password: next, p_old_password: current });
     if (error) throw new Error(/current password is incorrect/i.test(error.message) ? 'Current password is incorrect' : error.message);
   },
 
@@ -272,7 +284,7 @@ export const api = {
       const tenantId = getActiveTenantId();
       if (!tenantId) throw new Error('No active business');
       if (!password) throw new Error('A password is required for a new user');
-      const { error } = await supabase.rpc('create_employee', {
+      const { error } = await rpcCall('create_employee', {
         p_business: tenantId, p_login: u.username, p_password: password, p_first: u.firstName, p_last: u.lastName,
         p_role: u.role === 'admin' ? 'admin' : 'cashier', p_branch_ids: u.branchId ? [u.branchId] : [], p_permissions: [],
       });
@@ -285,7 +297,7 @@ export const api = {
     }).eq('id', u.id);
     if (error) throw error;
     if (password) {
-      const { error: pwErr } = await supabase.rpc('set_user_password', { p_user_id: u.id, p_new_password: password });
+      const { error: pwErr } = await rpcCall('set_user_password', { p_user_id: u.id, p_new_password: password });
       if (pwErr) throw pwErr;
     }
   },
@@ -315,7 +327,7 @@ export const api = {
   }): Promise<any> {
     const tenantId = getActiveTenantId();
     if (!tenantId) throw new Error('No active business');
-    const { data, error } = await supabase.rpc('create_sale', { p: {
+    const { data, error } = await rpcCall('create_sale', { p: {
       tenant_id: tenantId, branch_id: input.branchId, client_ref: input.clientRef,
       customer_id: input.customerId || null,
       items: input.items.map((i) => ({
@@ -333,7 +345,7 @@ export const api = {
   async returnSale(saleId: string, reason: string, items?: { saleItemId: string; qty: number }[]) {
     const tenantId = getActiveTenantId();
     if (!tenantId) throw new Error('No active business');
-    const { error } = await supabase.rpc('return_sale', { p: {
+    const { error } = await rpcCall('return_sale', { p: {
       tenant_id: tenantId, sale_id: saleId, reason,
       client_ref: `ret-${saleId}-${Date.now()}`,
       items: items ? items.map((i) => ({ sale_item_id: i.saleItemId, qty: i.qty })) : null,
@@ -345,7 +357,7 @@ export const api = {
   async receiveStock(input: { branchId: string; items: { productId: string; qty: number; unitCost?: number }[]; reference?: string }) {
     const tenantId = getActiveTenantId();
     if (!tenantId) throw new Error('No active business');
-    const { error } = await supabase.rpc('receive_stock', { p: {
+    const { error } = await rpcCall('receive_stock', { p: {
       tenant_id: tenantId, branch_id: input.branchId, reference: input.reference || 'Mobile stock addition',
       client_ref: `rcv-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       items: input.items.map((i) => ({ product_id: i.productId, qty: i.qty, ...(i.unitCost != null ? { unit_cost: i.unitCost } : {}) })),
@@ -357,7 +369,7 @@ export const api = {
   async adjustStockRPC(input: { branchId: string; productId: string; mode: 'set' | 'add' | 'reduce' | 'wastage' | 'opening'; qty: number; reason: string }) {
     const tenantId = getActiveTenantId();
     if (!tenantId) throw new Error('No active business');
-    const { error } = await supabase.rpc('adjust_stock', { p: {
+    const { error } = await rpcCall('adjust_stock', { p: {
       tenant_id: tenantId, branch_id: input.branchId, product_id: input.productId,
       mode: input.mode, qty: input.qty, reason: input.reason,
       client_ref: `adj-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
@@ -369,7 +381,7 @@ export const api = {
   async completeTransferRPC(input: { transferId: string; received: Record<string, number> }) {
     const tenantId = getActiveTenantId();
     if (!tenantId) throw new Error('No active business');
-    const { error } = await supabase.rpc('complete_transfer', { p: {
+    const { error } = await rpcCall('complete_transfer', { p: {
       tenant_id: tenantId, transfer_id: input.transferId, received: input.received,
       client_ref: `tr-${input.transferId}-${Date.now()}`,
     } });
@@ -379,14 +391,14 @@ export const api = {
   async mySubscription(): Promise<any> {
     const tenantId = getActiveTenantId();
     if (!tenantId) return null;
-    const { data, error } = await supabase.rpc('my_subscription', { p_business: tenantId });
+    const { data, error } = await rpcCall('my_subscription', { p_business: tenantId });
     if (error) throw dbError(error, 'Could not load subscription');
     return data;
   },
   async submitSubscriptionPayment(input: { planId: string; months: number; method: string; reference: string; amount?: number }) {
     const tenantId = getActiveTenantId();
     if (!tenantId) throw new Error('No active business');
-    const { data, error } = await supabase.rpc('submit_subscription_payment', {
+    const { data, error } = await rpcCall('submit_subscription_payment', {
       p: {
         business_id: tenantId, plan_id: input.planId, months: input.months,
         method: input.method, reference: input.reference, amount: input.amount ?? null,

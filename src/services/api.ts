@@ -55,6 +55,8 @@ type PendingOp = {
 
 const runOps = async (ops: PendingOp[]) => {
   guardConfigured();
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error('Your sign-in has expired. Please sign in again.');
   for (const op of ops) {
     if (op.mode === 'delete') {
       const { error } = await supabase.from(op.table).delete().eq(op.column!, op.value);
@@ -276,7 +278,7 @@ const friendlyDbError = (m: string): string => {
   // Log the technical reason locally for support instead.
   if (/permission denied|not allowed|42501/i.test(m)) {
     console.warn('[Metro Care POS] Permission check failed:', m);
-    return 'You do not have permission to complete this action. Ask the business owner to check your role or renew the subscription if it has expired.';
+    return 'Your sign-in may have expired, or you do not have permission for this action. Please sign in again; if it still fails, ask the business owner to check your role or renew the subscription.';
   }
   if (/violates foreign key|duplicate key/i.test(m)) return 'This conflicts with existing data (duplicate or in use).';
   return m;
@@ -540,6 +542,8 @@ export const api = {
   // ---------- Secure operations (single database transaction each; the server re-checks everything) ----------
   async rpc<T = any>(fn: string, args: Record<string, unknown>): Promise<T> {
     guardConfigured();
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error('Your sign-in has expired. Please sign in again.');
     const { data, error } = await supabase.rpc(fn, args);
     if (error) throw new Error(friendlyDbError(error.message));
     return data as T;

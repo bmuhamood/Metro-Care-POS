@@ -26,7 +26,7 @@ function normalizeMessage(error: unknown): string {
   // Never expose SQL function, table, column or permission names in user-facing errors.
   if (/permission denied|not allowed|\b42501\b/i.test(raw)) {
     console.warn('[Metro Care POS] Permission check failed:', raw);
-    return 'You do not have permission to complete this action. Ask the business owner to check your role or renew the subscription if it has expired.';
+    return 'Your sign-in may have expired, or you do not have permission for this action. Please sign in again; if it still fails, ask the business owner to check your role or renew the subscription.';
   }
   if (/function\s+(?:public|app)\.[a-z_0-9]+\s*\([^)]*\)\s+(?:does not exist|is not unique)|relation\s+"[^"]+"\s+does not exist/i.test(raw)) {
     console.warn('[Metro Care POS] Database operation failed:', raw);

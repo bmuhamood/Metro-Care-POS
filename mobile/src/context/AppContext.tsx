@@ -144,7 +144,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // Never expose SQL function, table, column or permission names to the user.
     if (/permission denied|not allowed|\b42501\b/i.test(raw)) {
       console.warn('[Metro Care POS] Permission check failed:', raw);
-      setFlash({ type: 'error', text: 'You do not have permission to complete this action. Ask the business owner to check your role or renew the subscription if it has expired.' });
+      setFlash({ type: 'error', text: 'Your sign-in may have expired, or you do not have permission for this action. Please sign in again; if it still fails, ask the business owner to check your role or renew the subscription.' });
       return;
     }
     if (/function\s+(?:public|app)\.[a-z_0-9]+\s*\([^)]*\)\s+(?:does not exist|is not unique)|relation\s+"[^"]+"\s+does not exist/i.test(raw)) {
