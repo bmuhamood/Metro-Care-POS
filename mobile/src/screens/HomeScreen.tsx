@@ -10,6 +10,7 @@ import { Screen, Card, StatCard, Row, SectionTitle, ListItem, Badge, Button, Pag
 import { colors } from '../theme';
 import { formatCurrency } from '../lib/format';
 import { useT } from '../lib/i18n';
+import { summarizeNegotiated } from '../lib/negotiated';
 
 type Nav = CompositeNavigationProp<
   BottomTabNavigationProp<TabsParamList, 'Home'>,
@@ -84,10 +85,13 @@ export default function HomeScreen() {
       .slice(0, 5)
       .map(({ p, row }) => ({ name: p!.name, branch: data.branches.find((b) => b.id === row.branchId)?.name || '', current: row.quantity, minimum: p!.minimumStock, out: row.quantity === 0 }));
 
+    const negotiated = summarizeNegotiated(sales, data.products, data.branchStocks);
+
     return {
       todayRevenue, todayProfit, todayCount: todaySales.length, totalSales, totalProfit,
       stockValue, lowCount, outCount, pendingTransfers, days, paymentMethods, byBranch,
       topProducts, alerts, totalProducts: data.products.length, totalCustomers: data.customers.length,
+      negotiated,
     };
   }, [data, isAdmin, branchFilter]);
 
@@ -182,6 +186,16 @@ export default function HomeScreen() {
         <StatCard label="Low stock" value={String(stats.lowCount)} icon="warning-outline" color={colors.warning} onPress={() => nav.navigate('Stocks')} />
         <StatCard label="Out of stock" value={String(stats.outCount)} icon="close-circle-outline" color={stats.outCount > 0 ? colors.danger : colors.sub} onPress={() => nav.navigate('Stocks')} />
       </Row>
+      <Row>
+        <StatCard label={t('negotiated_prices')} value={formatCurrency(stats.negotiated.given, s)} icon="pricetag-outline" color={colors.warning} onPress={() => nav.navigate('Reports')} />
+        <StatCard label={t('negotiated_today')} value={String(stats.negotiated.todayLines)} icon="receipt-outline" color={colors.primary} onPress={() => nav.navigate('Reports')} />
+      </Row>
+      <Card>
+        <SectionTitle title={t('negotiated_prices')} />
+        <Row><Text style={{ color: colors.sub, fontSize: 12 }}>{t('negotiated_given')}</Text><Text style={{ color: colors.text, fontWeight: '700', fontSize: 12 }}>{formatCurrency(stats.negotiated.given, s)}</Text></Row>
+        <Row><Text style={{ color: colors.sub, fontSize: 12 }}>{t('negotiated_above')}</Text><Text style={{ color: colors.text, fontWeight: '700', fontSize: 12 }}>{formatCurrency(stats.negotiated.extra, s)}</Text></Row>
+        <Row><Text style={{ color: colors.sub, fontSize: 12 }}>{t('negotiated')}</Text><Text style={{ color: colors.text, fontWeight: '700', fontSize: 12 }}>{stats.negotiated.lines} / {stats.negotiated.sales}</Text></Row>
+      </Card>
       {isAdmin ? (
         <Row>
           <StatCard label="Pending transfers" value={String(stats.pendingTransfers)} icon="swap-horizontal-outline" color={colors.info} onPress={() => nav.navigate('Transfers')} />

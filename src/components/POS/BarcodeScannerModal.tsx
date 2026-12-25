@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserCodeReader, BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
-import { Camera, CameraOff, Flashlight, Keyboard, Pause, Play, ScanLine, X } from 'lucide-react';
+import { Camera, CameraOff, Flashlight, Keyboard, ScanLine, X } from 'lucide-react';
 import { recognizePrintedIdentifier, releaseOcrWorker } from '../../utils/ocrLookup';
+import { ANY_CODE_COOLDOWN_MS, SAME_CODE_COOLDOWN_MS, isValidBarcodeDecode, normalizeBarcode } from '../../utils/barcodeProtocol';
 
 const FORMATS_1D = [
   BarcodeFormat.EAN_13,
@@ -27,9 +28,6 @@ const HARD_HINTS = new Map<DecodeHintType, any>([
 
 // Cycle every frame so sideways/upside-down codes are found within ~4 frames (~70 ms).
 const ROTATIONS = [0, 90, 180, 270] as const;
-// GS1/retail POS duplicate-read suppression: one presentation = one action.
-const SAME_CODE_COOLDOWN_MS = 1500;
-const ANY_CODE_COOLDOWN_MS = 250;
 const LOW_LIGHT_THRESHOLD = 62; // average luma 0..255
 const OCR_DELAY_MS = 2200;
 const OCR_INTERVAL_MS = 2800;
@@ -37,8 +35,6 @@ const OCR_INTERVAL_MS = 2800;
 interface Props {
   onDetected: (barcode: string) => void;
   onClose: () => void;
-  /** Play the built-in beep/vibration when a code is detected (default true). */
-  playSound?: boolean;
   /** Known barcodes/SKUs/product names used only by the secondary OCR fallback. */
   knownIdentifiers?: Map<string, string>;
 }
@@ -49,11 +45,14 @@ interface LowLightCapabilities {
   focusMode?: string[];
 }
 
-/** Fast, low-light capable direct camera scanner for desktop webcams and phone rear cameras. */
+/**
+ * Single-scan camera scanner (same behavior as mobile): opens, decodes one valid barcode,
+ * then closes. Includes low-light torch (auto + manual), GTIN check-digit validation,
+ * and duplicate-read suppression.
+ */
 export const BarcodeScannerModal: React.FC<Props> = ({
   onDetected,
   onClose,
-  playSound = true,
   knownIdentifiers,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -61,7 +60,6 @@ export const BarcodeScannerModal: React.FC<Props> = ({
   const fastReaderRef = useRef<BrowserMultiFormatReader | null>(null);
   const hardReaderRef = useRef<BrowserMultiFormatReader | null>(null);
   const rafRef = useRef<number | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const lastReadRef = useRef<{ value: string; at: number }>({ value: '', at: 0 });
   const lastSuccessAtRef = useRef(0);
   const startedAtRef = useRef(0);
@@ -74,65 +72,57 @@ export const BarcodeScannerModal: React.FC<Props> = ({
   const torchUserPrefRef = useRef<boolean | null>(null); // null = automatic
   const torchActiveRef = useRef(false);
   const capsRef = useRef<LowLightCapabilities>({});
-  const pausedRef = useRef(false);
+  const acceptedRef = useRef(false); // single-scan: first valid code wins
   const activeRef = useRef(true);
   const onDetectedRef = useRef(onDetected);
   const knownRef = useRef(knownIdentifiers);
-  const playSoundRef = useRef(playSound);
   onDetectedRef.current = onDetected;
   knownRef.current = knownIdentifiers;
-  playSoundRef.current = playSound;
 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState<string>('');
-  const [paused, setPaused] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
   const [lowLight, setLowLight] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Starting camera...');
-  const [lastValue, setLastValue] = useState('');
   const [manualValue, setManualValue] = useState('');
 
-  const feedback = useCallback((value: string) => {
-    setLastValue(value);
-    setStatus(`Scanned ${value}`);
-    try {
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate(45);
-    } catch { /* unsupported */ }
-    if (!playSoundRef.current) return;
-    try {
-      const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') audioCtxRef.current = new AudioCtx();
-      const ctx = audioCtxRef.current;
-      if (!ctx) return;
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(1100, ctx.currentTime);
-      osc.frequency.setValueAtTime(1450, ctx.currentTime + 0.035);
-      gain.gain.setValueAtTime(0.05, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.09);
-    } catch { /* audio blocked */ }
+  const stopCamera = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const stream = streamRef.current;
+    streamRef.current = null;
+    stream?.getTracks().forEach((t) => {
+      try { t.stop(); } catch { /* ignore */ }
+    });
+    if (videoRef.current) {
+      try { videoRef.current.srcObject = null; } catch { /* ignore */ }
+    }
+    torchActiveRef.current = false;
+    setTorchOn(false);
+    setHasTorch(false);
   }, []);
 
   const acceptCode = useCallback((value: string) => {
-    const code = String(value || '').trim();
-    if (!code || !activeRef.current || pausedRef.current) return;
+    const code = normalizeBarcode(value);
+    if (!code || !activeRef.current || acceptedRef.current) return;
+    if (!isValidBarcodeDecode(code)) return; // reject corrupted GTIN reads
     const now = Date.now();
+    // Duplicate-read suppression (one presentation = one action).
     if (code === lastReadRef.current.value && now - lastReadRef.current.at < SAME_CODE_COOLDOWN_MS) return;
     if (now - lastSuccessAtRef.current < ANY_CODE_COOLDOWN_MS) return;
     lastReadRef.current = { value: code, at: now };
     lastSuccessAtRef.current = now;
-    feedback(code);
+    acceptedRef.current = true; // single-scan: close after first valid decode
+    activeRef.current = false;
+    stopCamera();
+    void releaseOcrWorker();
     onDetectedRef.current(code);
-  }, [feedback]);
+    onClose();
+  }, [onClose, stopCamera]);
 
   const applyTorch = useCallback(async (on: boolean): Promise<boolean> => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -153,24 +143,6 @@ export const BarcodeScannerModal: React.FC<Props> = ({
     return false;
   }, []);
 
-  const stopCamera = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    const stream = streamRef.current;
-    streamRef.current = null;
-    stream?.getTracks().forEach((t) => {
-      try { t.stop(); } catch { /* ignore */ }
-    });
-    if (videoRef.current) {
-      try { videoRef.current.srcObject = null; } catch { /* ignore */ }
-    }
-    torchActiveRef.current = false;
-    setTorchOn(false);
-    setHasTorch(false);
-  }, []);
-
   const buildConstraints = (preferredId?: string, advanced = true): MediaStreamConstraints => {
     const video: MediaTrackConstraints = preferredId
       ? { deviceId: { exact: preferredId } }
@@ -188,10 +160,9 @@ export const BarcodeScannerModal: React.FC<Props> = ({
 
   const startCamera = useCallback(async (preferredId?: string) => {
     stopCamera();
-    pausedRef.current = false;
-    setPaused(false);
+    acceptedRef.current = false;
+    activeRef.current = true;
     setError('');
-    setLastValue('');
     setStatus('Starting camera…');
     if (!window.isSecureContext && window.location.hostname !== 'localhost') {
       setError('Camera access requires HTTPS. You can still type or scan with a USB barcode reader below.');
@@ -241,7 +212,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
     capsRef.current = caps;
     setHasTorch(!!caps.torch);
     torchUserPrefRef.current = null;
-    // Continuous autofocus (explicitly applied; most browsers support it via advanced constraints).
+    // Continuous autofocus.
     if (track) {
       for (const af of [{ advanced: [{ focusMode: 'continuous' }] }, { focusMode: 'continuous' }] as any[]) {
         try { await track.applyConstraints(af); break; } catch { /* try next */ }
@@ -264,7 +235,6 @@ export const BarcodeScannerModal: React.FC<Props> = ({
     if (!fastReaderRef.current) fastReaderRef.current = new BrowserMultiFormatReader(FAST_HINTS);
     if (!hardReaderRef.current) hardReaderRef.current = new BrowserMultiFormatReader(HARD_HINTS);
 
-    // Two reusable canvases: upright (0/180) and rotated (90/270).
     const upright = document.createElement('canvas');
     const rotated = document.createElement('canvas');
     const brightnessCanvas = document.createElement('canvas');
@@ -284,7 +254,6 @@ export const BarcodeScannerModal: React.FC<Props> = ({
     const drawFrame = (rotation: number, enhance: boolean): HTMLCanvasElement => {
       const vw = video.videoWidth;
       const vh = video.videoHeight;
-      // Downscale decode canvas to 960px max: dramatically faster ZXing passes with no loss on 1D codes.
       const scale = Math.min(1, 960 / Math.max(vw, vh));
       const sw = Math.max(1, Math.round(vw * scale));
       const sh = Math.max(1, Math.round(vh * scale));
@@ -319,7 +288,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
         lowLightRef.current = dark;
         setLowLight(dark);
       }
-      // Auto-enable torch when it is dark, unless the user explicitly switched it off.
+      // Auto-enable torch when dark, unless user explicitly switched it off.
       if (caps.torch && torchUserPrefRef.current !== false) {
         if (dark && !torchActiveRef.current) {
           applyTorch(true).then((ok) => {
@@ -332,7 +301,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
     };
 
     const loop = () => {
-      if (!activeRef.current || pausedRef.current || !streamRef.current) return;
+      if (!activeRef.current || !streamRef.current) return;
       rafRef.current = requestAnimationFrame(loop);
       if (video.readyState < 2 || video.videoWidth === 0) return;
       if (video.currentTime === lastFrameTimeRef.current) return;
@@ -360,12 +329,12 @@ export const BarcodeScannerModal: React.FC<Props> = ({
         }
         if (result) {
           acceptCode(result.getText());
-          return; // barcode decoding always takes priority over OCR
+          return; // single-scan
         }
       } catch { /* decoding errors are expected per frame */ }
 
-      // Secondary OCR fallback: only after real barcode decoding has repeatedly failed,
-      // and only matches known product identifiers (never batch/expiry/manufacturing numbers).
+      // Secondary OCR fallback (only after barcode decoding fails repeatedly),
+      // matched against known product identifiers.
       const known = knownRef.current;
       if (
         known && known.size > 0 && !ocrBusyRef.current
@@ -392,21 +361,8 @@ export const BarcodeScannerModal: React.FC<Props> = ({
       activeRef.current = false;
       stopCamera();
       void releaseOcrWorker();
-      try { audioCtxRef.current?.close(); } catch { /* ignore */ }
-      audioCtxRef.current = null;
     };
   }, [startCamera, stopCamera]);
-
-  const togglePause = () => {
-    if (paused) {
-      startCamera(deviceId);
-    } else {
-      pausedRef.current = true;
-      setPaused(true);
-      stopCamera();
-      setStatus('Scanner paused');
-    }
-  };
 
   const toggleTorch = async () => {
     const next = !torchOn;
@@ -438,15 +394,9 @@ export const BarcodeScannerModal: React.FC<Props> = ({
 
         <div className="relative bg-black aspect-[4/3] flex items-center justify-center overflow-hidden">
           <video ref={videoRef} className="w-full h-full object-cover" playsInline muted autoPlay />
-          {(!error && !paused) && (
+          {!error && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="w-[78%] h-[42%] border-2 border-emerald-400 rounded-xl shadow-[0_0_0_999px_rgba(0,0,0,0.45)]" />
-            </div>
-          )}
-          {paused && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 gap-2">
-              <Pause size={28} />
-              <span className="text-sm">Scanner paused</span>
             </div>
           )}
           {error && (
@@ -455,12 +405,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
               <p className="text-sm text-amber-200">{error}</p>
             </div>
           )}
-          {lastValue && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-emerald-600 text-xs font-semibold shadow">
-              ✓ {lastValue}
-            </div>
-          )}
-          {lowLight && !torchOn && !error && !paused && (
+          {lowLight && !torchOn && !error && (
             <div className="absolute bottom-2 left-2 px-2 py-1 rounded bg-amber-500/90 text-slate-900 text-[11px] font-semibold">
               Low light — torch available
             </div>
@@ -485,14 +430,6 @@ export const BarcodeScannerModal: React.FC<Props> = ({
           </div>
 
           <div className="flex gap-2">
-            <button
-              onClick={togglePause}
-              disabled={!!error}
-              className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 flex items-center justify-center gap-2 text-sm font-medium"
-            >
-              {paused ? <Play size={16} /> : <Pause size={16} />}
-              {paused ? 'Resume' : 'Pause'}
-            </button>
             <button
               onClick={() => startCamera(deviceId)}
               className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center gap-2 text-sm font-medium"
@@ -527,7 +464,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
             </button>
           </form>
           <p className="text-[11px] text-slate-400 text-center">
-            EAN-13/8, UPC-A/E, Code 128, Code 39, ITF, weighing-scale labels, and printed product codes.
+            Scans one code, then closes. Low light turns torch on automatically. EAN-13/8, UPC-A/E, Code 128, Code 39, ITF.
           </p>
         </div>
       </div>

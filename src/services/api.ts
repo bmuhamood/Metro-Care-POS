@@ -26,7 +26,7 @@ import type {
 import { supabase, isSupabaseConfigured } from './supabase';
 import { uploadCloudinaryImage, type UploadCategory } from './cloudinary';
 import { getActiveTenantId, loginEmail, normalizeLogin, resolveActiveBusiness, setActiveTenantId } from './tenant';
-import { reportError } from '../utils/errorBus';
+import { normalizeMessage, reportError } from '../utils/errorBus';
 
 declare global {
   interface ImportMeta {
@@ -300,16 +300,7 @@ export const REALTIME_TABLES = [
   'system_settings',
 ] as const;
 
-const friendlyDbError = (m: string): string => {
-  // Never expose SQL function, table, column or permission names to the user.
-  // Log the technical reason locally for support instead.
-  if (/permission denied|not allowed|42501/i.test(m)) {
-    console.warn('[Metro Care POS] Permission check failed:', m);
-    return 'Your sign-in may have expired, or you do not have permission for this action. Please sign in again; if it still fails, ask the business owner to check your role or renew the subscription.';
-  }
-  if (/violates foreign key|duplicate key/i.test(m)) return 'This conflicts with existing data (duplicate or in use).';
-  return m;
-};
+const friendlyDbError = (m: string): string => normalizeMessage(m);
 let costAccess = false;
 export const canSeeCosts = () => costAccess;
 
@@ -351,6 +342,7 @@ export const api = {
 
   async signOut() {
     setActiveTenantId(null);
+    settingsRowId = null;
     if (isSupabaseConfigured) await supabase.auth.signOut();
   },
 
@@ -678,7 +670,21 @@ export const api = {
 
   async saveNotification(notification: Notification) { await runOps([{ id: opId(), mode: 'upsert', table: 'notifications', row: notificationToDb(notification) }]); },
   async saveAuditLog(log: AuditLog) { await runOps([{ id: opId(), mode: 'upsert', table: 'audit_logs', row: auditToDb(log) }]); },
-  async saveSettings(settings: SystemSettings) { await runOps([{ id: opId(), mode: 'upsert', table: 'system_settings', row: settingsToDb(settings) }]); },
+  async saveSettings(settings: SystemSettings) {
+    try {
+      await runOps([{ id: opId(), mode: 'upsert', table: 'system_settings', row: settingsToDb(settings) }]);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // Self-heal duplicate/legacy settings row: keep the existing row id and retry once.
+      if (/duplicate key|unique constraint|23505|already saved/i.test(msg)) {
+        settingsRowId = null;
+        await api.loadSettings();
+        await runOps([{ id: opId(), mode: 'upsert', table: 'system_settings', row: settingsToDb(settings) }]);
+        return;
+      }
+      throw e;
+    }
+  },
   async saveExpense(expense: Expense) { await runOps([{ id: opId(), mode: 'upsert', table: 'expenses', row: expenseToDb(expense) }]); },
 
   async deleteExpense(id: string) {

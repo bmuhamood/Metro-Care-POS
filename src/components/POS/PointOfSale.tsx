@@ -831,7 +831,7 @@ export const PointOfSale: React.FC = () => {
 
         {/* Product tiles */}
         <div className="flex-1 lg:overflow-y-auto lg:min-h-0 -mx-1 px-1 pb-2">
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2">
             {filteredProducts.map((product) => {
               const badge = getStockBadge(product);
               const inCart = cart.find((i) => i.product.id === product.id);
@@ -845,7 +845,7 @@ export const PointOfSale: React.FC = () => {
                       : 'border-slate-200 dark:border-slate-700 hover:border-emerald-400'
                   }`}
                 >
-                  <div className="relative w-full aspect-[4/3] bg-slate-50 dark:bg-slate-700/40 flex items-center justify-center overflow-hidden">
+                  <div className="relative w-full h-20 sm:h-24 bg-slate-50 dark:bg-slate-700/40 flex items-center justify-center overflow-hidden">
                     {product.imageUrl ? (
                       <img
                         src={product.imageUrl}
@@ -855,24 +855,24 @@ export const PointOfSale: React.FC = () => {
                       />
                     ) : (
                       <div className="flex flex-col items-center justify-center text-slate-300 dark:text-slate-500 group-hover:text-emerald-500 transition-colors">
-                        <ShoppingCart size={36} />
+                        <ShoppingCart size={26} />
                       </div>
                     )}
                     {inCart && (
-                      <span className="absolute top-2 right-2 min-w-9 h-9 px-2.5 rounded-full bg-emerald-600 text-white text-lg font-extrabold tabular-nums flex items-center justify-center shadow-lg ring-2 ring-white dark:ring-slate-800">
+                      <span className="absolute top-1.5 right-1.5 min-w-6 h-6 px-1.5 rounded-full bg-emerald-600 text-white text-xs font-extrabold tabular-nums flex items-center justify-center shadow-lg ring-2 ring-white dark:ring-slate-800">
                         {formatQuantity(inCart.quantity)}
                       </span>
                     )}
                   </div>
-                  <div className="flex-1 flex flex-col justify-between gap-1 px-3 py-2.5 bg-emerald-50 dark:bg-emerald-900/25 border-t border-emerald-100 dark:border-emerald-900/50">
-                    <p className="font-bold text-slate-900 dark:text-white text-[15px] leading-snug line-clamp-2 min-h-[2.5rem]">
+                  <div className="flex-1 flex flex-col justify-between gap-1 px-2.5 py-1.5 bg-emerald-50 dark:bg-emerald-900/25 border-t border-emerald-100 dark:border-emerald-900/50">
+                    <p className="font-bold text-slate-900 dark:text-white text-[13px] leading-snug line-clamp-2 min-h-[2.1rem]">
                       {product.name}
                     </p>
-                    <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
-                      <p className="text-emerald-700 dark:text-emerald-300 font-black text-lg leading-none">
+                    <div className="flex flex-wrap items-end justify-between gap-x-1.5 gap-y-0.5">
+                      <p className="text-emerald-700 dark:text-emerald-300 font-black text-base leading-none">
                         {formatCurrency(priceFor(product))}
                       </p>
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${badge.cls}`}>
+                      <span className={`inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${badge.cls}`}>
                         {badge.label}
                       </span>
                     </div>

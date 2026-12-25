@@ -65,8 +65,16 @@ async function signedRequest<T>(path: string, payload: Record<string, unknown>):
   } catch {
     throw new Error('Could not reach the image server. Check your connection and try again.');
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error || 'Could not process the image. Please try again.');
+  const text = await response.text().catch(() => '');
+  let data: any = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { /* non-JSON response (e.g. Vercel error page) */ }
+  if (!response.ok) {
+    const serverMsg = typeof data?.error === 'string' ? data.error : (data?.error?.message || '');
+    if (response.status === 404) {
+      throw new Error('Image server is not deployed yet. Ask the administrator to deploy the /api endpoints and set EXPO_PUBLIC_API_BASE_URL.');
+    }
+    throw new Error(serverMsg || `Image server returned error ${response.status}. Please try again.`);
+  }
   return data as T;
 }
 

@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
 import { Screen, Card, Row, SectionTitle, Button, Badge, Empty, SearchBar, FilterChips, PageHeader } from '../ui';
 import { formatCurrency, formatDate } from '../lib/format';
+import { summarizeNegotiated } from '../lib/negotiated';
 
 type Tab = 'summary' | 'sales' | 'expenses' | 'credits';
 type Period = 'all' | 'today' | 'week' | 'month';
@@ -49,6 +50,7 @@ export default function ReportsScreen() {
   const creditOut = credits.reduce((a, c) => a + c.balance, 0);
   const collected = data.creditSales.filter((x) => (branch ? x.branchId === branch : true)).reduce((a, c) => a + (c.status === 'paid' ? c.balance + c.amountPaid : c.amountPaid), 0);
   const cap = (data.capitals.find((c) => c.branchId === branch)?.totalCapital || 0);
+  const negotiated = summarizeNegotiated(sales, data.products, data.branchStocks);
 
   const share = async () => {
     const lines = [
@@ -63,6 +65,7 @@ export default function ReportsScreen() {
       `Estimated profit: ${formatCurrency(profit, s)}`,
       `Outstanding credit: ${formatCurrency(creditOut, s)}`,
       `Capital: ${formatCurrency(cap, s)}`,
+      `${t('negotiated_given')}: ${formatCurrency(negotiated.given, s)} (${negotiated.lines} lines)`,
     ];
     try { await Share.share({ message: lines.join('\n'), title: 'Sales report' }); }
     catch (e) { catchErr(e, 'Share failed'); }
@@ -112,6 +115,15 @@ export default function ReportsScreen() {
             <Stat label="Credit collected" value={formatCurrency(collected, s)} color={colors.info} />
             <Stat label="Capital" value={formatCurrency(cap, s)} color={colors.primary} />
           </Row>
+          <Row>
+            <Stat label={t('negotiated_given')} value={formatCurrency(negotiated.given, s)} color={colors.warning} />
+            <Stat label={t('negotiated_today')} value={`${negotiated.todayLines} (${formatCurrency(negotiated.todayGiven, s)})`} color={colors.primary} />
+          </Row>
+          <Card>
+            <SectionTitle title={t('negotiated_prices')} />
+            <Row><Text style={{ color: colors.sub, fontSize: 12 }}>{t('negotiated')}</Text><Text style={{ color: colors.text, fontWeight: '700', fontSize: 12 }}>{negotiated.lines} lines / {negotiated.sales} sales</Text></Row>
+            <Row><Text style={{ color: colors.sub, fontSize: 12 }}>{t('negotiated_above')}</Text><Text style={{ color: colors.text, fontWeight: '700', fontSize: 12 }}>{formatCurrency(negotiated.extra, s)}</Text></Row>
+          </Card>
         </>
       ) : null}
 

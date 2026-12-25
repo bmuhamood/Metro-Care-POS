@@ -4,6 +4,7 @@
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase';
 import { getActiveTenantId, loginEmail, normalizeLogin, resolveActiveBusiness, setActiveTenantId } from './tenant';
 import { uploadCloudinaryImage, deleteCloudinaryImage } from './cloudinary';
+import { normalizeMessage } from './errorBus';
 
 export { deleteCloudinaryImage };
 
@@ -14,6 +15,7 @@ export interface User {
   id: string; username: string; email: string; firstName: string; lastName: string;
   role: 'admin' | 'cashier'; branchId: string | null; isActive: boolean;
   createdAt: string; lastLogin?: string; avatar?: string; password?: string;
+  permissions?: string[];
 }
 export interface Branch { id: string; name: string; address: string; phone: string; email: string; manager: string; isActive: boolean; createdAt: string; }
 export interface Category { id: string; name: string; description: string; isActive: boolean; }
@@ -25,7 +27,7 @@ export interface QuickSaleButton { id: string; label: string; items: { productId
 export interface ProductBarcode { id: string; productId: string; barcode: string; unitId?: string; unitLabel?: string; isPrimary: boolean; }
 export interface BranchStock { id: string; productId: string; branchId: string; quantity: number; lastUpdated: string; sellingPrice?: number; }
 export interface StockMovement { id: string; productId: string; branchId: string; movementType: string; quantity: number; previousStock: number; newStock: number; reason: string; userId: string; referenceId?: string; createdAt: string; }
-export interface SaleItem { id: string; productId: string; quantity: number; unitPrice: number; discount: number; vatAmount: number; total: number; }
+export interface SaleItem { id: string; productId: string; quantity: number; unitPrice: number; discount: number; vatAmount: number; total: number; unitLabel?: string; baseQuantity?: number; conversionFactor?: number; }
 export interface Sale { id: string; invoiceNumber: string; branchId: string; customerId?: string; userId: string; items: SaleItem[]; subtotal: number; totalDiscount: number; totalVat: number; totalAmount: number; amountPaid: number; balance: number; paymentMethod: string; profit: number; createdAt: string; isReturned: boolean; returnId?: string; }
 export interface TransferItem { productId: string; quantity: number; receivedQuantity?: number; }
 export interface StockTransfer { id: string; fromBranchId: string; toBranchId: string; status: string; notes: string; createdBy: string; createdAt: string; completedAt?: string; items: TransferItem[]; }
@@ -65,7 +67,13 @@ export const userToDb = (u: User, passwordHash?: string) => {
   if (passwordHash !== undefined) row.password_hash = passwordHash;
   return row;
 };
-const userFromDb = (x: any): User => ({ id: s(x.id), username: x.username, email: x.email || '', firstName: x.first_name || '', lastName: x.last_name || '', role: x.role, branchId: x.branch_id || null, isActive: x.is_active, createdAt: x.created_at, lastLogin: x.last_login || undefined, avatar: x.avatar || undefined });
+const userFromDb = (x: any): User => {
+  const role = String(x.tenant_role || x.role || 'cashier');
+  const extra = Array.isArray(x.permissions) ? x.permissions.filter((p: unknown) => typeof p === 'string') as string[] : [];
+  const canNegotiate = ['owner', 'admin', 'branch_manager', 'supervisor'].includes(role)
+    || extra.some((p) => p === '*' || p === 'sales.custom_price' || p === 'sales.discount');
+  return { id: s(x.id), username: x.username, email: x.email || '', firstName: x.first_name || '', lastName: x.last_name || '', role: x.role, branchId: x.branch_id || null, isActive: x.is_active, createdAt: x.created_at, lastLogin: x.last_login || undefined, avatar: x.avatar || undefined, permissions: canNegotiate ? [...extra, 'sales.custom_price'] : extra };
+};
 
 const branchToDb = (b: Branch) => ({ id: b.id, name: b.name, address: b.address, phone: b.phone, email: b.email, manager: b.manager, is_active: b.isActive, created_at: b.createdAt });
 const branchFromDb = (x: any): Branch => ({ id: s(x.id), name: x.name, address: x.address || '', phone: x.phone || '', email: x.email || '', manager: x.manager || '', isActive: x.is_active, createdAt: x.created_at });
@@ -100,8 +108,8 @@ const movementToDb = (x: StockMovement) => ({ id: x.id, product_id: x.productId,
 const movementFromDb = (x: any): StockMovement => ({ id: s(x.id), productId: s(x.product_id), branchId: s(x.branch_id), movementType: x.movement_type, quantity: n(x.quantity), previousStock: n(x.previous_stock), newStock: n(x.new_stock), reason: x.reason || '', userId: s(x.user_id || ''), referenceId: x.reference_id || undefined, createdAt: x.created_at });
 
 const saleToDb = (x: Sale) => ({ id: x.id, invoice_number: x.invoiceNumber, branch_id: x.branchId, customer_id: x.customerId || null, user_id: x.userId, subtotal: x.subtotal, total_discount: x.totalDiscount, total_vat: x.totalVat, total_amount: x.totalAmount, amount_paid: x.amountPaid, balance: x.balance, payment_method: x.paymentMethod, profit: x.profit, created_at: x.createdAt, is_returned: x.isReturned, return_id: x.returnId || null });
-const saleItemToDb = (saleId: string, i: SaleItem) => ({ id: i.id, sale_id: saleId, product_id: i.productId, quantity: i.quantity, unit_price: i.unitPrice, discount: i.discount, vat_amount: i.vatAmount, total: i.total });
-const saleFromDb = (x: any, items: any[] = []): Sale => ({ id: s(x.id), invoiceNumber: x.invoice_number, branchId: s(x.branch_id), customerId: x.customer_id ? s(x.customer_id) : undefined, userId: s(x.user_id || ''), items: items.map((i) => ({ id: s(i.id), productId: s(i.product_id), quantity: n(i.quantity), unitPrice: n(i.unit_price), discount: n(i.discount), vatAmount: n(i.vat_amount), total: n(i.total) })), subtotal: n(x.subtotal), totalDiscount: n(x.total_discount), totalVat: n(x.total_vat), totalAmount: n(x.total_amount), amountPaid: n(x.amount_paid), balance: n(x.balance), paymentMethod: x.payment_method, profit: n(x.profit), createdAt: x.created_at, isReturned: x.is_returned, returnId: x.return_id || undefined });
+const saleItemToDb = (saleId: string, i: SaleItem) => ({ id: i.id, sale_id: saleId, product_id: i.productId, quantity: i.quantity, unit_price: i.unitPrice, discount: i.discount, vat_amount: i.vatAmount, total: i.total, unit_label: i.unitLabel || null, base_quantity: i.baseQuantity ?? null, conversion_factor: i.conversionFactor ?? null });
+const saleFromDb = (x: any, items: any[] = []): Sale => ({ id: s(x.id), invoiceNumber: x.invoice_number, branchId: s(x.branch_id), customerId: x.customer_id ? s(x.customer_id) : undefined, userId: s(x.user_id || ''), items: items.map((i) => ({ id: s(i.id), productId: s(i.product_id), quantity: n(i.quantity), unitPrice: n(i.unit_price), discount: n(i.discount), vatAmount: n(i.vat_amount), total: n(i.total), unitLabel: i.unit_label || undefined, baseQuantity: i.base_quantity != null ? n(i.base_quantity) : undefined, conversionFactor: i.conversion_factor != null ? n(i.conversion_factor) : undefined })), subtotal: n(x.subtotal), totalDiscount: n(x.total_discount), totalVat: n(x.total_vat), totalAmount: n(x.total_amount), amountPaid: n(x.amount_paid), balance: n(x.balance), paymentMethod: x.payment_method, profit: n(x.profit), createdAt: x.created_at, isReturned: x.is_returned, returnId: x.return_id || undefined });
 
 const transferToDb = (x: StockTransfer) => ({ id: x.id, from_branch_id: x.fromBranchId, to_branch_id: x.toBranchId, status: x.status, notes: x.notes, created_by: x.createdBy, created_at: x.createdAt, completed_at: x.completedAt || null });
 const transferItemToDb = (tid: string, i: TransferItem) => ({ id: `${tid}-${i.productId}`, transfer_id: tid, product_id: i.productId, quantity: i.quantity, received_quantity: i.receivedQuantity ?? null });
@@ -113,8 +121,9 @@ const notificationFromDb = (x: any): Notification => ({ id: s(x.id), type: x.typ
 const auditToDb = (x: AuditLog) => ({ id: x.id, action: x.action, module: x.module, description: x.description, user_id: x.userId, branch_id: x.branchId || null, ip_address: x.ipAddress || null, metadata: x.metadata || null, created_at: x.createdAt });
 const auditFromDb = (x: any): AuditLog => ({ id: s(x.id), action: x.action, module: x.module, description: x.description, userId: s(x.user_id || ''), branchId: x.branch_id || undefined, ipAddress: x.ip_address || undefined, metadata: x.metadata || undefined, createdAt: x.created_at });
 
+let settingsRowId: string | null = null;
 const settingsToDb = (x: Settings) => {
-  const row: Record<string, unknown> = { id: 'settings-1', business_name: x.businessName, business_address: x.businessAddress, business_phone: x.businessPhone, business_email: x.businessEmail, tax_rate: x.taxRate, currency: x.currency, low_stock_threshold: x.lowStockThreshold, receipt_footer: x.receiptFooter };
+  const row: Record<string, unknown> = { id: settingsRowId || `settings-${getActiveTenantId() || '1'}`, business_name: x.businessName, business_address: x.businessAddress, business_phone: x.businessPhone, business_email: x.businessEmail, tax_rate: x.taxRate, currency: x.currency, low_stock_threshold: x.lowStockThreshold, receipt_footer: x.receiptFooter };
   if (x.logoUrl) row.logo_url = x.logoUrl;
   return row;
 };
@@ -158,15 +167,7 @@ const insert = async <T extends object>(table: string, rows: T[]) => {
   const { error } = await supabase.from(table).insert(rows.map(withTenant) as any);
   if (error) throw dbError(error, `Could not save ${table}`);
 };
-const dbError = (e: any, context: string) => {
-  if (e instanceof Error) return e;
-  const msg = String(e?.message || e?.error_description || e?.details || e?.hint || 'Database request failed');
-  if (/permission denied|not allowed|42501/i.test(msg)) {
-    console.warn('[Metro Care POS] Permission check failed:', msg);
-    return new Error('Your sign-in may have expired, or you do not have permission for this action. Please sign in again; if it still fails, ask the business owner to check your role or renew the subscription.');
-  }
-  return new Error(`${context}: ${msg}`);
-};
+const dbError = (e: any, context: string) => new Error(normalizeMessage(e, `Could not save ${context}. Please try again.`));
 const upsert = async <T extends object>(table: string, row: T) => {
   await assertSession();
   const { error } = await supabase.from(table).upsert(withTenant(row) as any);
@@ -201,6 +202,7 @@ export const api = {
 
   async signOut() {
     setActiveTenantId(null);
+    settingsRowId = null;
     await supabase.auth.signOut();
   },
 
@@ -311,7 +313,23 @@ export const api = {
   saveMovement: (x: StockMovement) => upsert('stock_movements', movementToDb(x)),
   saveNotification: (x: Notification) => upsert('notifications', notificationToDb(x)),
   saveAudit: (x: AuditLog) => upsert('audit_logs', auditToDb(x)),
-  saveSettings: (x: Settings) => upsert('system_settings', settingsToDb(x)),
+  saveSettings: async (x: Settings) => {
+    try { await upsert('system_settings', settingsToDb(x)); }
+    catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/duplicate key|unique constraint|23505|already saved|already exists/i.test(msg)) {
+        // Existing tenant settings row uses a different id; load it and retry once.
+        const tid = getActiveTenantId();
+        let q = supabase.from('system_settings').select('id').limit(1);
+        if (tid) q = q.eq('tenant_id', tid);
+        const { data } = await q.maybeSingle();
+        if (data?.id) settingsRowId = String(data.id);
+        await upsert('system_settings', settingsToDb(x));
+        return;
+      }
+      throw e;
+    }
+  },
   saveExpense: (x: Expense) => upsert('expenses', expenseToDb(x)),
   deleteExpense: (id: string) => del('expenses', 'id', id),
   deleteNotification: (id: string) => del('notifications', 'id', id),

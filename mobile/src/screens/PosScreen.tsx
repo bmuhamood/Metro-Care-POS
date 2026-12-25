@@ -69,7 +69,7 @@ export default function PosScreen() {
   const clientRef = useRef(uid('sale'));
 
   const activeBranchId = user?.role === 'admin' ? (branchId || data.branches[0]?.id || '') : (myBranch?.id || data.branches[0]?.id || '');
-  const canOverridePrice = user?.role === 'admin';
+  const canOverridePrice = user?.role === 'admin' || (user?.permissions || []).includes('sales.custom_price');
 
   const categories = useMemo(() => [
     { id: 'all', label: t('all') },
@@ -407,25 +407,25 @@ export default function PosScreen() {
             const unitLabel = units.length > 1 ? `${units.length} units` : (measured ? p.baseUnit?.toUpperCase() : units[0].label);
             return (
               <Pressable key={p.id} onPress={() => tapProduct(p)} disabled={out}
-                style={{ width: '48%', backgroundColor: colors.card, borderRadius: 12, borderWidth: 1, borderColor: colors.border, marginBottom: 10, overflow: 'hidden', opacity: out ? 0.55 : 1 }}>
+                style={{ width: '48%', backgroundColor: colors.card, borderRadius: 10, borderWidth: 1, borderColor: colors.border, marginBottom: 8, overflow: 'hidden', opacity: out ? 0.55 : 1 }}>
                 {p.imageUrl ? (
-                  <Image source={{ uri: p.imageUrl }} style={{ width: '100%', height: 84 }} resizeMode="cover" />
+                  <Image source={{ uri: p.imageUrl }} style={{ width: '100%', height: 58 }} resizeMode="cover" />
                 ) : (
-                  <View style={{ height: 84, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
-                    <Ionicons name="cube-outline" size={28} color={colors.primary} />
+                  <View style={{ height: 58, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
+                    <Ionicons name="cube-outline" size={20} color={colors.primary} />
                   </View>
                 )}
-                <View style={{ padding: 9 }}>
-                  <Text style={{ fontWeight: '700', color: colors.text, fontSize: 13 }} numberOfLines={1}>{p.name}</Text>
-                  <Row style={{ justifyContent: 'space-between', marginTop: 3 }}>
-                    <Text style={{ color: colors.primaryDark, fontWeight: '800', fontSize: 13 }}>{formatCurrency(priceFor(p), s)}</Text>
-                    <Text style={{ color: colors.sub, fontSize: 10 }}>{unitLabel}</Text>
+                <View style={{ padding: 7 }}>
+                  <Text style={{ fontWeight: '700', color: colors.text, fontSize: 12 }} numberOfLines={1}>{p.name}</Text>
+                  <Row style={{ justifyContent: 'space-between', marginTop: 2 }}>
+                    <Text style={{ color: colors.primaryDark, fontWeight: '800', fontSize: 12 }}>{formatCurrency(priceFor(p), s)}</Text>
+                    <Text style={{ color: colors.sub, fontSize: 9 }}>{unitLabel}</Text>
                   </Row>
-                  <Row style={{ justifyContent: 'space-between', marginTop: 4 }}>
-                    <Text style={{ color: out ? colors.danger : stock <= p.minimumStock ? colors.warning : colors.sub, fontSize: 10, fontWeight: '700' }}>
+                  <Row style={{ justifyContent: 'space-between', marginTop: 2 }}>
+                    <Text style={{ color: out ? colors.danger : stock <= p.minimumStock ? colors.warning : colors.sub, fontSize: 9, fontWeight: '700' }}>
                       {out ? 'OUT OF STOCK' : `${fmtQty(stock)} ${p.baseUnit || ''}`}
                     </Text>
-                    {(units.length > 1 || measured) ? <Ionicons name="scale-outline" size={13} color={colors.primary} /> : null}
+                    {(units.length > 1 || measured) ? <Ionicons name="scale-outline" size={12} color={colors.primary} /> : null}
                   </Row>
                 </View>
               </Pressable>
@@ -436,7 +436,7 @@ export default function PosScreen() {
         <SectionTitle title={`Cart (${fmtQty(totals.count)})`} action={
           cart.length > 0 ? <Pressable onPress={() => setConfirmClear(true)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>Clear cart</Text></Pressable> : undefined
         } />
-        <InfoBanner tone="info" text="{t('check_before_pay')}" />
+        <InfoBanner tone="info" text={t('check_before_pay')} />
         {lastAdded ? <InfoBanner tone="success" icon="checkmark-circle" text={lastAdded} /> : null}
         {cart.length === 0 ? (
           <Card><Text style={{ color: colors.sub }}>{t('cart_empty')}</Text></Card>
@@ -493,15 +493,18 @@ export default function PosScreen() {
                 </Row>
                 {canOverridePrice ? (
                   <Row style={{ marginTop: 6 }}>
-                    <Text style={{ color: colors.sub, fontSize: 11, marginRight: 8 }}>Negotiated price:</Text>
+                    <Text style={{ color: colors.sub, fontSize: 11, marginRight: 8 }}>{t('negotiated_price')}:</Text>
                     <TextInput value={String(line.unitPrice)} onChangeText={(t) => setPrice(line.lineId, Number(t) || 0)}
                       keyboardType="numeric" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, color: colors.text, fontWeight: '700', fontSize: 12, width: 100 }} />
                     {line.unitPrice !== line.catalogPrice ? (
                       <Pressable onPress={() => setPrice(line.lineId, line.catalogPrice)} style={{ marginLeft: 8 }}>
-                        <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>Reset</Text>
+                        <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>{t('reset')}</Text>
                       </Pressable>
                     ) : null}
                   </Row>
+                ) : null}
+                {line.unitPrice !== line.catalogPrice ? (
+                  <Text style={{ color: colors.warning, fontSize: 10, fontWeight: '700', marginTop: 2 }}>({t('negotiated')})</Text>
                 ) : null}
                 {changeUnitLine === line.lineId ? (
                   <View style={{ marginTop: 8, flexDirection: 'row', flexWrap: 'wrap' }}>

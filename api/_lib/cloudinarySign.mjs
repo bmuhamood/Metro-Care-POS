@@ -4,9 +4,10 @@ import { createHash } from 'node:crypto';
 const ROLE_PERMISSIONS = {
   owner: null, // all permissions
   admin: null,
-  supervisor: ['customers.manage', 'credit.manage', 'reports.view'],
-  inventory_manager: ['products.manage', 'categories.manage', 'suppliers.manage', 'stock.manage', 'stock.transfer'],
-  accountant: ['expenses.manage', 'capital.manage', 'credit.manage', 'reports.view', 'audit.view'],
+  branch_manager: ['products.manage', 'customers.manage', 'suppliers.manage', 'expenses.manage', 'stock.manage', 'stock.transfer', 'credit.manage', 'reports.view', 'sales.delete', 'costs.view', 'sales.discount', 'sales.credit', 'sales.custom_price'],
+  supervisor: ['customers.manage', 'credit.manage', 'reports.view', 'sales.discount', 'sales.credit', 'sales.custom_price'],
+  inventory_manager: ['products.manage', 'categories.manage', 'suppliers.manage', 'stock.manage', 'stock.transfer', 'costs.view'],
+  accountant: ['expenses.manage', 'capital.manage', 'credit.manage', 'reports.view', 'audit.view', 'costs.view'],
 };
 
 /** Mirror of app.has_perm(biz, perm) in Supabase, evaluated on membership rows read with the caller's JWT. */

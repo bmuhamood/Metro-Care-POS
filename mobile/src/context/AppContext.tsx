@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, uid, emptySettings, AppData, User, Branch, Product, Category, Supplier, Sale, SaleItem, BranchStock, StockMovement, StockRequest, StockRequestItem, StockAddition, StockTransfer, TransferItem, Customer, CreditSale, Notification, AuditLog, Expense, Capital, AccountBalance, Settings } from '../lib/api';
 import { todayISO } from '../lib/format';
+import { normalizeMessage } from '../lib/errorBus';
 import { setTheme, getThemeMode, ThemeMode } from '../theme';
 
 const SESSION_KEY = 'mcpos-session-legacy';
@@ -132,28 +133,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (typeof e === 'string') return e;
       if (e && typeof e === 'object') {
         const any = e as any;
-        return String(any.message || any.error_description || any.error || any.details || any.hint || msg || 'Something went wrong.');
+        return String(any.message || any.error_description || any.error || any.details || any.hint || '');
       }
-      return String(e || msg || 'Something went wrong.');
+      return String(e || '');
     })();
-    if (/fetch|network|internet|connection|timeout|offline|unreachable|failed to fetch|network request failed/i.test(raw)) {
-      setOffline(true);
-      setFlash({ type: 'error', text: "You're offline or the server is unreachable. Please check your connection and try again." });
-      return;
-    }
-    // Never expose SQL function, table, column or permission names to the user.
-    if (/permission denied|not allowed|\b42501\b/i.test(raw)) {
-      console.warn('[Metro Care POS] Permission check failed:', raw);
-      setFlash({ type: 'error', text: 'Your sign-in may have expired, or you do not have permission for this action. Please sign in again; if it still fails, ask the business owner to check your role or renew the subscription.' });
-      return;
-    }
-    if (/function\s+(?:public|app)\.[a-z_0-9]+\s*\([^)]*\)\s+(?:does not exist|is not unique)|relation\s+"[^"]+"\s+does not exist/i.test(raw)) {
-      console.warn('[Metro Care POS] Database operation failed:', raw);
-      setFlash({ type: 'error', text: 'This action is temporarily unavailable. Please try again or contact support.' });
-      return;
-    }
-    const clean = !raw || raw === '[object Object]' ? msg : raw;
-    setFlash({ type: 'error', text: clean || msg || 'Something went wrong. Please try again.' });
+    if (/fetch|network|internet|connection|timeout|offline|unreachable|failed to fetch|network request failed/i.test(raw)) setOffline(true);
+    setFlash({ type: 'error', text: normalizeMessage(e, msg) });
   }, []);
 
   const push = useCallback(<K extends keyof AppData>(key: K, value: AppData[K]) => {
@@ -396,6 +381,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         quantity: Number(i.quantity || 0), unitPrice: Number(i.unitPrice || 0),
         discount: Number(i.discount || 0), vatAmount: Number(i.vatAmount || 0),
         total: Number(i.total || 0),
+        unitLabel: i.unitLabel || undefined,
+        baseQuantity: i.baseQuantity != null ? Number(i.baseQuantity) : undefined,
+        conversionFactor: i.conversionFactor != null ? Number(i.conversionFactor) : undefined,
       })),
       subtotal: Number(raw.subtotal || 0), totalDiscount: Number(raw.totalDiscount || 0),
       totalVat: Number(raw.totalVat || 0), totalAmount: Number(raw.totalAmount || 0),

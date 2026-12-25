@@ -25,6 +25,7 @@ import {
 } from 'recharts';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, formatQuantity } from '../../data/seedData';
+import { summarizeNegotiated } from '../../utils/negotiated';
 
 const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444'];
 
@@ -270,6 +271,11 @@ export const Dashboard: React.FC<{ onNavigate?: (page: string) => void }> = ({ o
       .slice(0, 5);
   }, [branchStocks, products, branches, isAdmin, userBranchId]);
 
+  const negotiated = useMemo(
+    () => summarizeNegotiated(filteredSales, products, branchStocks),
+    [filteredSales, products, branchStocks],
+  );
+
   const statCards = useMemo(() => {
     const profitMargin = stats.todayRevenue > 0
       ? ((stats.todayProfit / stats.todayRevenue) * 100).toFixed(1)
@@ -372,6 +378,14 @@ export const Dashboard: React.FC<{ onNavigate?: (page: string) => void }> = ({ o
       }
     );
 
+    cards.push({
+      title: 'Negotiated Prices',
+      value: formatCurrency(negotiated.given),
+      icon: <DollarSign size={24} />,
+      color: 'bg-amber-500',
+      subtitle: `${negotiated.lines} negotiated line${negotiated.lines === 1 ? '' : 's'} today: ${negotiated.todayLines} • given off catalog`,
+    });
+
     if (isAdmin) {
       cards.push({
         title: 'Pending Transfers',
@@ -382,7 +396,7 @@ export const Dashboard: React.FC<{ onNavigate?: (page: string) => void }> = ({ o
     }
 
     return cards;
-  }, [stats, isAdmin, onNavigate]);
+  }, [stats, isAdmin, onNavigate, negotiated]);
 
   return (
     <div className="space-y-6">
@@ -732,6 +746,47 @@ export const Dashboard: React.FC<{ onNavigate?: (page: string) => void }> = ({ o
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Negotiated Prices */}
+      <div className="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold text-slate-800 dark:text-white">
+            Negotiated Prices
+          </h3>
+          <span className="text-xs text-slate-500">{negotiated.sales} sales • {negotiated.lines} lines</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+          <div className="rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3">
+            <p className="text-xs text-amber-700 dark:text-amber-300">Given off catalog (all time)</p>
+            <p className="text-lg font-bold text-amber-800 dark:text-amber-200">{formatCurrency(negotiated.given)}</p>
+          </div>
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-700/50 p-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Today's negotiated lines</p>
+            <p className="text-lg font-bold text-slate-800 dark:text-white">{negotiated.todayLines} ({formatCurrency(negotiated.todayGiven)} off)</p>
+          </div>
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-700/50 p-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Charged above catalog</p>
+            <p className="text-lg font-bold text-slate-800 dark:text-white">{formatCurrency(negotiated.extra)}</p>
+          </div>
+        </div>
+        {negotiated.recent.length > 0 ? (
+          <div className="space-y-2 max-h-56 overflow-y-auto">
+            {negotiated.recent.slice(0, 10).map((x, i) => (
+              <div key={`${x.saleId}-${i}`} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 dark:bg-slate-700/40 text-xs">
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-800 dark:text-white truncate">{x.productName}</p>
+                  <p className="text-slate-500">{x.invoiceNumber} • {formatQuantity(x.qty)} × {formatCurrency(x.catalogPrice)} → {formatCurrency(x.soldPrice)}</p>
+                </div>
+                <span className={`font-semibold flex-shrink-0 ml-2 ${x.diff >= 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                  {x.diff >= 0 ? '-' : '+'}{formatCurrency(Math.abs(x.diff))}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500 text-center py-3">No negotiated prices recorded yet.</p>
+        )}
       </div>
     </div>
   );
