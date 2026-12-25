@@ -3,8 +3,9 @@
 
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase';
 import { getActiveTenantId, loginEmail, normalizeLogin, resolveActiveBusiness, setActiveTenantId } from './tenant';
-import * as ImageManipulator from 'expo-image-manipulator';
-import * as FileSystem from 'expo-file-system/legacy';
+import { uploadCloudinaryImage, deleteCloudinaryImage } from './cloudinary';
+
+export { deleteCloudinaryImage };
 
 export { SUPABASE_URL, SUPABASE_ANON_KEY };
 
@@ -461,44 +462,9 @@ export const api = {
     ]);
   },
 
-  async uploadImage(uri: string, name: string, key: string, mimeType?: string): Promise<string> {
-    const ext = (name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const mime = mimeType || (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg');
-    let fileUri = uri;
-    let fileMime = mime;
-    let fileName = name;
-    if (!/^image\/(jpe?g|png|webp)$/.test(mime)) {
-      try {
-        const out = await ImageManipulator.manipulateAsync(uri, [], { format: ImageManipulator.SaveFormat.JPEG, compress: 0.85 });
-        fileUri = out.uri;
-        fileMime = 'image/jpeg';
-        fileName = name.replace(/\.[a-z0-9]+$/i, '.jpg') || 'image.jpg';
-      } catch {
-        throw new Error('That image format is not supported. Please choose a JPG, PNG or WebP image.');
-      }
-    }
-    const safeExt = (fileName.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '') || (fileMime === 'image/png' ? 'png' : fileMime === 'image/webp' ? 'webp' : 'jpg');
-    const tenantId = getActiveTenantId();
-    if (!tenantId) throw new Error('No active business');
-    const { data: sess } = await supabase.auth.getSession();
-    if (!sess.session) throw new Error('Not signed in');
-    const path = `${tenantId}/products/${key}-${Date.now()}.${safeExt}`;
-    const up = await FileSystem.uploadAsync(`${SUPABASE_URL}/storage/v1/object/product-images/${path}`, fileUri, {
-      httpMethod: 'POST',
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      mimeType: fileMime,
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${sess.session.access_token}`, 'x-upsert': 'true' },
-    });
-    if (up.status < 200 || up.status >= 300) {
-      let msg = `Image upload failed (HTTP ${up.status}). Please try again.`;
-      try {
-        const j = JSON.parse(up.body);
-        if (j?.message) msg = `Image upload failed: ${j.message}`;
-      } catch {}
-      throw new Error(msg);
-    }
-    const { data } = supabase.storage.from('product-images').getPublicUrl(path);
-    return data.publicUrl;
+  async uploadImage(uri: string, name: string, key: string, mimeType?: string, previousUrl?: string | null): Promise<string> {
+    const category = key === 'logo' ? 'logos' : 'products';
+    return uploadCloudinaryImage(uri, name, key, category, previousUrl);
   },
 };
 

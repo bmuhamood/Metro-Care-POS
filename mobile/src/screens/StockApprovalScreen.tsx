@@ -7,8 +7,10 @@ import { formatCurrency, formatDateTime } from '../lib/format';
 
 type Filter = 'all' | 'pending' | 'approved' | 'rejected';
 
+import { useT } from '../lib/i18n';
 export default function StockApprovalScreen() {
-  const { data, approveStockRequest, rejectStockRequest, getBranch, catchErr } = useApp();
+  
+  const t = useT();const { data, approveStockRequest, rejectStockRequest, getBranch, catchErr } = useApp();
   const s = data.settings;
   const [open, setOpen] = useState<{ id: string } | null>(null);
   const [approved, setApproved] = useState<Record<string, string>>({});
@@ -62,7 +64,7 @@ export default function StockApprovalScreen() {
       <PageHeader title="Request Approval" subtitle={`${requests.length} stock requests`} />
       <SearchBar value={search} onChange={setSearch} placeholder="Search request, branch or product..." />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'pending' as const, label: 'Pending' },
+        { id: 'all' as const, label: t('all') }, { id: 'pending' as const, label: 'Pending' },
         { id: 'approved' as const, label: 'Approved' }, { id: 'rejected' as const, label: 'Rejected' },
       ]} value={filter} onChange={setFilter} />
       <Picker label="Branch" value={branchId} options={[{ label: 'All branches', value: 'all' }, ...data.branches.map((b) => ({ label: b.name, value: b.id }))]} onChange={setBranchId} />

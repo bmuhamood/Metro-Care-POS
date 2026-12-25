@@ -12,8 +12,10 @@ const COLOR_HEX: Record<string, string> = {
 };
 type Filter = 'all' | 'active' | 'disabled';
 
+import { useT } from '../lib/i18n';
 export default function QuickSalesScreen() {
-  const { data, user, catchErr, toast, refresh } = useApp();
+  
+  const t = useT();const { data, user, catchErr, toast, refresh } = useApp();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState(false);
@@ -82,11 +84,11 @@ export default function QuickSalesScreen() {
   return (
     <Screen>
       <PageHeader title="Quick Sale Buttons" subtitle="One-tap preset baskets at the till" right={
-        <Button label="Add" variant="outline" icon="add" onPress={openNew} />
+        <Button label={t('add')} variant="outline" icon="add" onPress={openNew} />
       } />
       <InfoBanner text="Cashiers tap these buttons in POS to add several products at once. Stock is deducted when the sale is completed." />
       <SearchBar value={search} onChange={setSearch} placeholder="Search buttons or products..." />
-      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'active' as const, label: 'Active' }, { id: 'disabled' as const, label: 'Disabled' }]} value={filter} onChange={setFilter} />
+      <FilterChips items={[{ id: 'all' as const, label: t('all') }, { id: 'active' as const, label: 'Active' }, { id: 'disabled' as const, label: 'Disabled' }]} value={filter} onChange={setFilter} />
 
       <SectionTitle title={`Buttons (${filtered.length})`} />
       {filtered.length === 0 ? <Empty text="No quick sale buttons yet" icon="flash-outline" /> : null}

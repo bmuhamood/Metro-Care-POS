@@ -8,8 +8,10 @@ import { formatDateTime } from '../lib/format';
 
 type Filter = 'all' | 'pending' | 'approved' | 'rejected';
 
+import { useT } from '../lib/i18n';
 export default function StockRequestsScreen() {
-  const { data, addStockRequest, catchErr, toast, myBranch } = useApp();
+  
+  const t = useT();const { data, addStockRequest, catchErr, toast, myBranch } = useApp();
   const [open, setOpen] = useState(false);
   const [productId, setProductId] = useState('');
   const [qty, setQty] = useState('');
@@ -52,12 +54,12 @@ export default function StockRequestsScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Stock Requests" subtitle={myBranch?.name || 'Request stock from central'} right={
+      <PageHeader title={t('stock_requests')} subtitle={myBranch?.name || 'Request stock from central'} right={
         <Button label="New" variant="outline" icon="add" onPress={() => setOpen(true)} />
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search request number, status or product..." />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'pending' as const, label: 'Pending' },
+        { id: 'all' as const, label: t('all') }, { id: 'pending' as const, label: 'Pending' },
         { id: 'approved' as const, label: 'Approved' }, { id: 'rejected' as const, label: 'Rejected' },
       ]} value={filter} onChange={setFilter} />
       <SectionTitle title={`My requests (${mine.length})`} />

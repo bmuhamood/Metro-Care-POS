@@ -5,12 +5,14 @@ import { colors } from '../theme';
 import { Screen, PageHeader, InfoBanner, Card, Row } from '../ui';
 import SubscriptionPaymentForm from '../components/SubscriptionPaymentForm';
 
+import { useT } from '../lib/i18n';
 export default function SubscriptionScreen() {
-  const { subscription, subscriptionWarning, subscriptionBlocked } = useApp();
+  
+  const t = useT();const { subscription, subscriptionWarning, subscriptionBlocked } = useApp();
   const endDate = subscription?.periodEnd || subscription?.trialEndsAt;
   return (
     <Screen>
-      <PageHeader title="Subscription" subtitle="Plan, payment status and renewal" />
+      <PageHeader title={t('subscription')} subtitle="Plan, payment status and renewal" />
       {subscriptionBlocked ? (
         <InfoBanner text="Your subscription has expired and the 7-day payment allowance has ended. Pay below to unlock the app." tone="danger" />
       ) : null}

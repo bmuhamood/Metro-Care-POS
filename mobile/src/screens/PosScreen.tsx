@@ -11,7 +11,9 @@ import { Button, Card, ConfirmModal, Divider, FilterChips, InfoBanner, Input, Pa
 import { formatCurrency } from '../lib/format';
 import { Product, Sale, uid } from '../lib/api';
 import { scanBarcode } from '../lib/barcodeScanner';
+import { SAME_CODE_COOLDOWN_MS } from '../lib/barcodeProtocol';
 import { parseScaleBarcode, gramsToBaseQty } from '../lib/scaleBarcode';
+import { useT } from '../lib/i18n';
 
 interface CartUnit { id: string; label: string; factor: number; isDefault?: boolean; price?: number }
 interface CartLine { lineId: string; productId: string; unit: CartUnit; quantity: number; discount: number; unitPrice: number; catalogPrice: number }
@@ -42,6 +44,7 @@ const fmtQty = (n: number) => String(Math.round(n * 1000) / 1000);
 
 export default function PosScreen() {
   const app = useApp();
+  const t = useT();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { data, getStock, getProduct, completeSale, catchErr, toast, myBranch, user } = app;
   const s = data.settings;
@@ -57,7 +60,9 @@ export default function PosScreen() {
   const [confirmSale, setConfirmSale] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const lastScanRef = useRef<{ code: string; at: number } | null>(null);
   const [sheetProduct, setSheetProduct] = useState<{ product: Product; unit: CartUnit } | null>(null);
+  const [rescanPrompt, setRescanPrompt] = useState<{ product: Product; unit: CartUnit } | null>(null);
   const [sheetQty, setSheetQty] = useState('1');
   const [changeUnitLine, setChangeUnitLine] = useState<string | null>(null);
   const [branchId, setBranchId] = useState<string>(myBranch?.id || data.branches[0]?.id || '');
@@ -67,7 +72,7 @@ export default function PosScreen() {
   const canOverridePrice = user?.role === 'admin';
 
   const categories = useMemo(() => [
-    { id: 'all', label: 'All' },
+    { id: 'all', label: t('all') },
     ...data.categories.filter((c) => c.isActive).map((c) => ({ id: c.id, label: c.name })),
   ], [data.categories]);
 
@@ -156,6 +161,14 @@ export default function PosScreen() {
   const handleBarcode = (code: string) => {
     const c = code.trim();
     if (!c) return;
+    // International barcode/POS standard: suppress accidental duplicate reads of the
+    // SAME code within the cooldown (one presentation = one action). A deliberate
+    // rescan after the cooldown asks for confirmation instead of auto-incrementing.
+    const now = Date.now();
+    const last = lastScanRef.current;
+    if (last && last.code === c && now - last.at < SAME_CODE_COOLDOWN_MS) return;
+    lastScanRef.current = { code: c, at: now };
+
     const pkg = data.productBarcodes.find((b) => b.barcode === c);
     const product = pkg
       ? data.products.find((p) => p.id === pkg.productId && p.isActive)
@@ -169,6 +182,8 @@ export default function PosScreen() {
       if (units.length > 1 || MEASURED.includes((product.baseUnit || '').toLowerCase())) {
         setSheetProduct({ product, unit });
         setSheetQty('1');
+      } else if (cart.some((i) => i.lineId === `${product.id}::${unit.id}`)) {
+        setRescanPrompt({ product, unit });
       } else {
         addToCart(product, unit, 1);
       }
@@ -292,7 +307,7 @@ export default function PosScreen() {
       toast(`${formatCurrency(remaining, s)} is still unpaid. Add another payment method or choose Credit.`);
       return;
     }
-    if ((hasCreditLine || remaining > 0.01) && !customerId) { toast('Select a customer for a credit or part payment.'); return; }
+    if ((hasCreditLine || remaining > 0.01) && !customerId) { toast('Choose the customer for credit or part payment.'); return; }
     setConfirmSale(false);
     setBusy(true);
     try {
@@ -333,7 +348,7 @@ export default function PosScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top']}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
-        <PageHeader title="Point of Sale" subtitle={data.branches.find((b) => b.id === activeBranchId)?.name || 'Select products or scan a barcode'} right={
+        <PageHeader title={t('sell')} subtitle={`Branch: ${data.branches.find((b) => b.id === activeBranchId)?.name || 'Main'}`} right={
           <View style={{ backgroundColor: colors.primary, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row', alignItems: 'center' }}>
             <Ionicons name="cart-outline" size={16} color="#fff" />
             <Text style={{ color: '#fff', fontWeight: '800', marginLeft: 5 }}>{fmtQty(totals.count)}</Text>
@@ -351,14 +366,14 @@ export default function PosScreen() {
             <SearchBar
               value={search}
               onChange={setSearch}
-              placeholder="Search name, SKU, or scan barcode..."
+              placeholder={t('type_product_name')}
               onSubmit={handleBarcode}
             />
           </View>
-          <Button label="Scan" icon="scan-outline" loading={scanning} onPress={openScanner} style={{ marginBottom: 10 }} />
+          <Button label={t('scan_barcode')} icon="scan-outline" loading={scanning} onPress={openScanner} style={{ marginBottom: 10 }} />
         </View>
         <Text style={{ color: colors.sub, fontSize: 11, marginBottom: 10 }}>
-          Tip: type a barcode and press Go, or tap Scan to use the phone camera. Weighing-scale labels add the exact weight automatically.
+          Tip: tap a product to add it. For barcodes, tap Scan.
         </Text>
 
         <FilterChips items={categories} value={category} onChange={setCategory} />
@@ -383,7 +398,7 @@ export default function PosScreen() {
 
         <SectionTitle title={`Products (${results.length})`} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-          {results.length === 0 ? <Text style={{ color: colors.sub, padding: 12 }}>No products found in this category.</Text> : null}
+          {results.length === 0 ? <Text style={{ color: colors.sub, padding: 12 }}>{t('no_products_found')}</Text> : null}
           {results.slice(0, 80).map((p) => {
             const units = unitsOf(p);
             const stock = stockOf(p.id);
@@ -421,10 +436,10 @@ export default function PosScreen() {
         <SectionTitle title={`Cart (${fmtQty(totals.count)})`} action={
           cart.length > 0 ? <Pressable onPress={() => setConfirmClear(true)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>Clear cart</Text></Pressable> : undefined
         } />
-        <InfoBanner tone="info" text="Check the unit (Each / KG / Carton), quantity and price for every item before payment. Tap the unit chip to change it." />
+        <InfoBanner tone="info" text="{t('check_before_pay')}" />
         {lastAdded ? <InfoBanner tone="success" icon="checkmark-circle" text={lastAdded} /> : null}
         {cart.length === 0 ? (
-          <Card><Text style={{ color: colors.sub }}>Tap a product, tap a quick sale button, or scan a barcode to add it here.</Text></Card>
+          <Card><Text style={{ color: colors.sub }}>{t('cart_empty')}</Text></Card>
         ) : (
           cart.map((line) => {
             const p = getProduct(line.productId);
@@ -512,10 +527,10 @@ export default function PosScreen() {
             <SummaryRow label="VAT" value={formatCurrency(totals.vat, s)} />
             <Divider />
             <Row style={{ justifyContent: 'space-between' }}>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }}>Total</Text>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }}>{t('total')}</Text>
               <Text style={{ fontSize: 19, fontWeight: '900', color: colors.primary }}>{formatCurrency(totals.total, s)}</Text>
             </Row>
-            <Button label="Proceed to payment" icon="card-outline" onPress={openPayment} style={{ marginTop: 8 }} />
+            <Button label={t('pay_now')} icon="card-outline" onPress={openPayment} style={{ marginTop: 8 }} />
           </Card>
         ) : null}
       </ScrollView>
@@ -563,7 +578,7 @@ export default function PosScreen() {
       <Modal visible={payOpen} transparent animationType="slide" onRequestClose={() => setPayOpen(false)}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(11,21,36,0.55)' }}>
           <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, paddingBottom: 40 }}>
-            <Text style={{ fontSize: 19, fontWeight: '900', color: colors.primary, marginBottom: 4 }}>Payment</Text>
+            <Text style={{ fontSize: 19, fontWeight: '900', color: colors.primary, marginBottom: 4 }}>{t('payment')}</Text>
             <Text style={{ color: colors.sub, fontSize: 13, marginBottom: 14 }}>Total due: {formatCurrency(totals.total, s)} ({fmtQty(totals.count)} items)</Text>
 
             {payLines.map((pl, idx) => (
@@ -586,7 +601,7 @@ export default function PosScreen() {
                 </ScrollView>
                 <Row>
                   <View style={{ flex: 1, marginRight: 8 }}>
-                    <Input label="Amount (UGX)" keyboardType="numeric" value={pl.amount}
+                    <Input label={t('amount_paid_ugx')} keyboardType="numeric" value={pl.amount}
                       onChangeText={(t) => setPayLines((l) => l.map((x, i) => i === idx ? { ...x, amount: t } : x))} />
                   </View>
                   <View style={{ flex: 1 }}>
@@ -645,6 +660,18 @@ export default function PosScreen() {
         confirmLabel="Clear cart"
         onCancel={() => setConfirmClear(false)}
         onConfirm={() => { setCart([]); setLastAdded(null); setConfirmClear(false); }}
+      />
+      <ConfirmModal
+        visible={!!rescanPrompt}
+        title="Add one more?"
+        message={rescanPrompt ? `${rescanPrompt.product.name} (${rescanPrompt.unit.label}) is already in the cart. Add 1 more?` : ''}
+        confirmLabel="Add 1 more"
+        tone="primary"
+        onCancel={() => setRescanPrompt(null)}
+        onConfirm={() => {
+          if (rescanPrompt) addToCart(rescanPrompt.product, rescanPrompt.unit, 1);
+          setRescanPrompt(null);
+        }}
       />
 
       <Modal visible={!!done} transparent animationType="fade" onRequestClose={() => setDone(null)}>

@@ -1,6 +1,7 @@
-// Direct phone camera barcode scanning using Expo's native ML Kit / DataScanner scanner.
+﻿// Direct phone camera barcode scanning using Expo's native ML Kit / DataScanner scanner.
 // Requests permission only when the cashier taps Scan.
 import { BarcodeType, Camera, CameraView } from 'expo-camera';
+import { isValidBarcodeDecode, normalizeBarcode } from './barcodeProtocol';
 
 export const BARCODE_TYPES: BarcodeType[] = [
   'ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'code39', 'code93', 'itf14', 'codabar', 'qr',
@@ -60,8 +61,8 @@ export async function scanBarcode(): Promise<string | null> {
         if (err) reject(err); else resolve(value);
       };
       const sub = CameraView.onModernBarcodeScanned((event: any) => {
-        const code = String(event?.data || '').trim();
-        if (code) finish(code);
+        const code = normalizeBarcode(event?.data);
+        if (code && isValidBarcodeDecode(code)) finish(code);
       });
       try {
         CameraView.launchScanner({ barcodeTypes: BARCODE_TYPES } as any)

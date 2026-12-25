@@ -8,8 +8,10 @@ import { formatCurrency, formatDateTime } from '../lib/format';
 
 type Filter = 'all' | 'in_stock' | 'low' | 'out';
 
+import { useT } from '../lib/i18n';
 export default function StockScreen() {
-  const { data, getStock, getProduct, adjustStock, catchErr, myBranch } = useApp();
+  
+  const t = useT();const { data, getStock, getProduct, adjustStock, catchErr, myBranch } = useApp();
   const s = data.settings;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -49,10 +51,10 @@ export default function StockScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Stock" subtitle={myBranch?.name || 'No branch assigned'} />
+      <PageHeader title={t('stock')} subtitle={myBranch?.name || 'No branch assigned'} />
       <SearchBar value={search} onChange={setSearch} placeholder="Search product, SKU or barcode..." />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'in_stock' as const, label: 'Healthy' },
+        { id: 'all' as const, label: t('all') }, { id: 'in_stock' as const, label: 'Healthy' },
         { id: 'low' as const, label: 'Low stock' }, { id: 'out' as const, label: 'Out of stock' },
       ]} value={filter} onChange={setFilter} />
       <SectionTitle title={`Stock (${rows.length})`} />

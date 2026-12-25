@@ -5,12 +5,14 @@ import * as ImagePicker from 'expo-image-picker';
 import { useApp } from '../context/AppContext';
 import { colors } from '../theme';
 import { Screen, Card, Input, Button, Row, Divider, SectionTitle, Picker, PageHeader, SearchBar, FilterChips, Empty } from '../ui';
+import { useI18n } from '../lib/i18n';
 import { api } from '../lib/api';
 
 type Section = 'all' | 'branch' | 'appearance' | 'business' | 'numbers' | 'password';
 
 export default function SettingsScreen() {
   const { data, saveSettings, saveUser, myBranch, user, catchErr, notify, toast, themeMode, setThemeMode } = useApp();
+  const { lang, setLang, t } = useI18n();
   const s = data.settings;
   const [form, setForm] = useState({ ...s });
   const [logoUri, setLogoUri] = useState<string | null>(null);
@@ -58,7 +60,7 @@ export default function SettingsScreen() {
     try {
       let next: typeof form = { ...form };
       if (logoUri) {
-        const url = await api.uploadImage(logoUri, 'logo.jpg', 'logo', logoMime);
+        const url = await api.uploadImage(logoUri, 'logo.jpg', 'logo', logoMime, form.logoUrl);
         next = { ...next, logoUrl: url };
       }
       await saveSettings({ ...next, taxRate: Number(form.taxRate) || 0, lowStockThreshold: Number(form.lowStockThreshold) || 0 });
@@ -101,7 +103,7 @@ export default function SettingsScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Settings" subtitle={s.businessName} />
+      <PageHeader title={t('settings')} subtitle={s.businessName} />
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
           <View style={{ flex: 1 }}>
@@ -113,23 +115,36 @@ export default function SettingsScreen() {
           ) : null}
         </Row>
       </Card>
-      <SearchBar value={search} onChange={setSearch} placeholder="Search settings..." />
+      <Card>
+        <Text style={{ fontWeight: '800', color: colors.text, marginBottom: 6 }}>{t('app_language')}</Text>
+        <Text style={{ color: colors.sub, fontSize: 12, marginBottom: 10 }}>{t('choose_language')}</Text>
+        <Row>
+          <View style={{ flex: 1, marginRight: 6 }}>
+            <Button label={t('english')} variant={lang === 'en' ? 'primary' : 'outline'} onPress={() => setLang('en')} />
+          </View>
+          <View style={{ flex: 1, marginLeft: 6 }}>
+            <Button label={t('luganda')} variant={lang === 'lg' ? 'primary' : 'outline'} onPress={() => setLang('lg')} />
+          </View>
+        </Row>
+      </Card>
+
+      <SearchBar value={search} onChange={setSearch} placeholder={t('search_here')} />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'branch' as const, label: 'Branch' },
-        { id: 'appearance' as const, label: 'Appearance' }, { id: 'business' as const, label: 'Business' },
-        { id: 'numbers' as const, label: 'Numbers' }, { id: 'password' as const, label: 'Password' },
+        { id: 'all' as const, label: t('all') }, { id: 'branch' as const, label: t('branch') },
+        { id: 'appearance' as const, label: t('appearance') }, { id: 'business' as const, label: t('business_details') },
+        { id: 'numbers' as const, label: t('amount') }, { id: 'password' as const, label: t('password') },
       ]} value={section} onChange={setSection} />
-      {!anyShown ? <Empty text="No settings match your search" icon="settings-outline" /> : null}
+      {!anyShown ? <Empty text={t('no_results')} icon="settings-outline" /> : null}
 
       {vis.branch ? (
       <>
-      <SectionTitle title="My branch" />
+      <SectionTitle title={t('my_branch')} />
       <Card style={{ justifyContent: undefined }}>
         <Text style={{ color: colors.sub, fontSize: 13, marginBottom: 8 }}>
           Stock, sales, expenses and credit are recorded against your assigned branch. Admin accounts can use any branch.
         </Text>
         <Picker
-          label="Assigned branch"
+          label={t('my_branch')}
           value={myBranchId}
           options={[{ label: 'No branch', value: '' }, ...data.branches.map((b) => ({ label: b.name, value: b.id }))]}
           onChange={setMyBranchId}
@@ -142,7 +157,7 @@ export default function SettingsScreen() {
 
       {vis.appearance ? (
       <>
-      <SectionTitle title="Appearance" />
+      <SectionTitle title={t('appearance')} />
       <Card style={{ justifyContent: undefined }}>
         <Text style={{ color: colors.sub, fontSize: 13, marginBottom: 8 }}>Choose how the app looks on this device.</Text>
         <Row>
@@ -162,12 +177,12 @@ export default function SettingsScreen() {
 
       {vis.business ? (
       <>
-      <SectionTitle title="Business details" />
+      <SectionTitle title={t('business_details')} />
       <Card style={{ justifyContent: undefined }}>
         <Button label="Change company logo" variant="outline" icon="image-outline" onPress={pickLogo} />
         {logoUri ? <Text style={{ color: colors.primary, marginTop: 6 }}>New logo selected — will upload on save.</Text> : null}
-        <Input label="Business name" value={form.businessName} onChangeText={(t) => fp('businessName', t)} />
-        <Input label="Address" value={form.businessAddress} onChangeText={(t) => fp('businessAddress', t)} multiline />
+        <Input label={t('name')} value={form.businessName} onChangeText={(t) => fp('businessName', t)} />
+        <Input label={t('description')} value={form.businessAddress} onChangeText={(t) => fp('businessAddress', t)} multiline />
         <Row>
           <View style={{ flex: 1, marginRight: 8 }}><Input label="Phone" value={form.businessPhone} onChangeText={(t) => fp('businessPhone', t)} /></View>
           <View style={{ flex: 1 }}><Input label="Email" value={form.businessEmail} onChangeText={(t) => fp('businessEmail', t)} /></View>
@@ -198,10 +213,10 @@ export default function SettingsScreen() {
       <>
       <SectionTitle title="My password" />
       <Card style={{ justifyContent: undefined }}>
-        <Input label="Current password" value={curPw} onChangeText={setCurPw} secureTextEntry />
-        <Input label="New password" value={newPw} onChangeText={setNewPw} secureTextEntry />
-        <Input label="Confirm new password" value={newPw2} onChangeText={setNewPw2} secureTextEntry />
-        <Button label="Change password" variant="outline" icon="key-outline" onPress={changePw} loading={busyPw} />
+        <Input label={t('current_password')} value={curPw} onChangeText={setCurPw} secureTextEntry />
+        <Input label={t('new_password')} value={newPw} onChangeText={setNewPw} secureTextEntry />
+        <Input label={t('confirm_password')} value={newPw2} onChangeText={setNewPw2} secureTextEntry />
+        <Button label={t('change_password')} variant="outline" icon="key-outline" onPress={changePw} loading={busyPw} />
       </Card>
       </>
       ) : null}

@@ -7,6 +7,7 @@ import { useStore } from '../../store/useStore';
 import { can } from '../../utils/permissions';
 import { InstallPrompt } from '../PWA/InstallPrompt';
 import { initTheme, toggleTheme, ThemeMode } from '../../utils/theme';
+import { useT } from '../../utils/i18n';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -20,6 +21,7 @@ export const Layout: React.FC<LayoutProps> = ({
   onPageChange,
 }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const t = useT();
   const currentUser = useStore((st) => st.currentUser);
   const [isDarkMode, setIsDarkMode] = useState<ThemeMode>(() => initTheme());
   const dark = isDarkMode === 'dark';
@@ -40,7 +42,7 @@ export const Layout: React.FC<LayoutProps> = ({
     capital: 'Capital & Account',
     transfers: 'Stock Transfers',
     sales: 'Sales History',
-    'today-sales': "Today's Sales",
+    'today-sales': t('todays_sales'),
     expenses: 'Expenses',
     credits: 'Credit Sales',
     'cash-credits': 'Cash Credits',

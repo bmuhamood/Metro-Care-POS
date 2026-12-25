@@ -301,7 +301,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveProduct = useCallback(async (p: Product, image?: { uri: string; name: string; mimeType?: string }) => {
     requireWritable();
     let imageUrl = p.imageUrl;
-    if (image) imageUrl = await api.uploadImage(image.uri, image.name, p.id, image.mimeType);
+    if (image) imageUrl = await api.uploadImage(image.uri, image.name, p.id, image.mimeType, p.imageUrl);
     const final: Product = { ...p, imageUrl };
     const list = dataRef.current.products.filter((x) => x.id !== p.id);
     push('products', [...list, final]);

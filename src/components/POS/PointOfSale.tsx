@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react';
 import {
   ShoppingCart,
   Search,
@@ -108,6 +108,7 @@ export const PointOfSale: React.FC = () => {
   const [splits, setSplits] = useState<SplitPayment[]>([]);
   const [customQty, setCustomQty] = useState('');
   const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
+  const [rescanPrompt, setRescanPrompt] = useState<{ product: Product; unit: CartUnit } | null>(null);
   const [showMore, setShowMore] = useState(false);
   const [showGuide, setShowGuide] = useState(() => {
     try { return localStorage.getItem('pos-guide-seen') !== '1'; } catch { return false; }
@@ -431,6 +432,35 @@ export const PointOfSale: React.FC = () => {
   };
   useEffect(() => { loadPackageBarcodes(); }, [activeBranchId]);
 
+  // Cached, indexed lookup so scanned barcodes / SKUs / printed identifiers resolve instantly.
+  const productIndex = useMemo(() => {
+    const byCode = new Map<string, Product>();
+    const known = new Map<string, string>();
+    const add = (key: string, product: Product) => {
+      const norm = key.trim().toLowerCase();
+      if (!norm) return;
+      if (!byCode.has(norm)) byCode.set(norm, product);
+      const canon = (product.barcode || product.sku || '').trim();
+      const ocrKey = norm.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (canon && ocrKey.length >= 5 && !known.has(ocrKey)) known.set(ocrKey, canon);
+    };
+    for (const p of products) {
+      if (p.barcode) add(p.barcode, p);
+      if (p.sku) add(p.sku, p);
+      // Distinctive single-word brand token for OCR fallback (e.g. "Colgate" on packaging).
+      const firstWord = (p.name || '').trim().split(/[^A-Za-z0-9]+/)[0] || '';
+      if (/^[A-Za-z]{4,}$/.test(firstWord)) {
+        const k = firstWord.toUpperCase();
+        if (!known.has(k)) known.set(k, (p.barcode || p.sku || '').trim());
+      }
+    }
+    for (const pb of packageBarcodes) {
+      const prod = products.find((p) => p.id === pb.productId);
+      if (prod) add(pb.barcode, prod);
+    }
+    return { byCode, known };
+  }, [products, packageBarcodes]);
+
   const setLineDiscount = (lineId: string, amount: number) => {
     setCart((prev) =>
       prev.map((item) =>
@@ -527,19 +557,29 @@ export const PointOfSale: React.FC = () => {
           || units.find((u) => hit.unitLabel && u.label.toLowerCase() === hit.unitLabel.toLowerCase())
           || units.find((u) => u.isDefault)
           || units[0];
-        const added = addToCart(product, unit);
-        if (added) { playScanSound(true); flash(true, `${product.name} (${unit.label}) added.`); }
-        else playScanSound(false);
+        if (cart.some((i) => i.lineId === `${product.id}:${unit.id}`)) {
+          setRescanPrompt({ product, unit });
+        } else {
+          const added = addToCart(product, unit);
+          if (added) { playScanSound(true); flash(true, `${product.name} (${unit.label}) added.`); }
+          else playScanSound(false);
+        }
         setBarcodeInput('');
         return;
       }
     }
-    // 2) Primary/simple barcode on the product itself
-    const product = products.find((p) => p.barcode === code);
+    // 2) Cached/indexed primary barcode, SKU, or OCR-matched product identifier.
+    //    The matched product's existing SKU is read directly and never overwritten.
+    const product = productIndex.byCode.get(code.toLowerCase());
     if (product && product.isActive) {
-      const added = addToCart(product);
-      if (added) { playScanSound(true); flash(true, `${product.name} added.`); }
-      else playScanSound(false);
+      const unit = unitsOf(product).find((x) => x.isDefault) || unitsOf(product)[0];
+      if (cart.some((i) => i.lineId === `${product.id}:${unit.id}`)) {
+        setRescanPrompt({ product, unit });
+      } else {
+        const added = addToCart(product);
+        if (added) { playScanSound(true); flash(true, `${product.name} added.`); }
+        else playScanSound(false);
+      }
       setBarcodeInput('');
       return;
     }
@@ -1168,8 +1208,41 @@ export const PointOfSale: React.FC = () => {
           <BarcodeScannerModal
             onDetected={(code) => handleBarcodeScan(code)}
             onClose={() => setShowScanner(false)}
+            knownIdentifiers={productIndex.known}
           />
         </Suspense>
+      )}
+
+      {rescanPrompt && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-sm p-6 shadow-xl">
+            <h3 className="text-lg font-semibold text-slate-800 dark:text-white">Add one more?</h3>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">
+              {rescanPrompt.product.name} ({rescanPrompt.unit.label}) is already in the cart. Add 1 more?
+            </p>
+            <div className="flex gap-2 mt-5">
+              <button
+                type="button"
+                onClick={() => setRescanPrompt(null)}
+                className="flex-1 py-2.5 rounded-lg border border-slate-200 dark:border-slate-600 font-medium text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const added = addToCart(rescanPrompt.product, rescanPrompt.unit, 1);
+                  if (added) { playScanSound(true); flash(true, `${rescanPrompt.product.name} added.`); }
+                  else playScanSound(false);
+                  setRescanPrompt(null);
+                }}
+                className="flex-1 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-semibold"
+              >
+                Add 1 more
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {sheetProduct && (

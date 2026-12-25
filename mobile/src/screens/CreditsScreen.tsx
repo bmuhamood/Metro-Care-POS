@@ -8,8 +8,10 @@ import { formatCurrency, formatDate } from '../lib/format';
 const CREDIT_OPEN = ['pending', 'partial', 'outstanding'];
 type Filter = 'open' | 'all' | 'pending' | 'partial' | 'overdue';
 
+import { useT } from '../lib/i18n';
 export default function CreditsScreen() {
-  const { data, payCredit, myBranch, getCustomer, catchErr, toast } = useApp();
+  
+  const t = useT();const { data, payCredit, myBranch, getCustomer, catchErr, toast } = useApp();
   const s = data.settings;
   const [paying, setPaying] = useState<{ id: string; amount: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,7 +58,7 @@ export default function CreditsScreen() {
       </Card>
       <SearchBar value={search} onChange={setSearch} placeholder="Search customer or status..." />
       <FilterChips items={[
-        { id: 'open' as const, label: 'Open' }, { id: 'all' as const, label: 'All' },
+        { id: 'open' as const, label: 'Open' }, { id: 'all' as const, label: t('all') },
         { id: 'pending' as const, label: 'Pending' }, { id: 'partial' as const, label: 'Partial' },
         { id: 'overdue' as const, label: 'Overdue' },
       ]} value={filter} onChange={setFilter} />

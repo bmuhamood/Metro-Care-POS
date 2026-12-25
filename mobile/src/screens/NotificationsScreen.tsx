@@ -6,8 +6,10 @@ import { colors } from '../theme';
 import { Screen, Card, SectionTitle, Badge, Empty, Button, SearchBar, FilterChips, PageHeader } from '../ui';
 import { formatDateTime } from '../lib/format';
 
+import { useT } from '../lib/i18n';
 export default function NotificationsScreen() {
-  const { data, markAllNotificationsRead, subscriptionWarning } = useApp();
+  
+  const t = useT();const { data, markAllNotificationsRead, subscriptionWarning } = useApp();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'unread' | 'subscription' | 'low_stock' | 'credit' | 'sales'>('all');
 
@@ -20,7 +22,7 @@ export default function NotificationsScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Notifications" subtitle={`${data.notifications.filter((n) => !n.isRead).length} unread`} right={
+      <PageHeader title={t('notifications')} subtitle={`${data.notifications.filter((n) => !n.isRead).length} unread`} right={
         list.length ? <Button label="Mark all read" variant="outline" icon="checkmark-done" onPress={() => markAllNotificationsRead()} /> : undefined
       } />
       {subscriptionWarning ? (
@@ -31,7 +33,7 @@ export default function NotificationsScreen() {
       ) : null}
       <SearchBar value={search} onChange={setSearch} placeholder="Search notifications..." />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'unread' as const, label: 'Unread' },
+        { id: 'all' as const, label: t('all') }, { id: 'unread' as const, label: 'Unread' },
         { id: 'subscription' as const, label: 'Subscription' }, { id: 'low_stock' as const, label: 'Stock' },
         { id: 'credit' as const, label: 'Credit' }, { id: 'sales' as const, label: 'Sales' },
       ]} value={filter} onChange={setFilter} />

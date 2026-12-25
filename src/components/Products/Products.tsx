@@ -20,7 +20,8 @@ import { Product, ProductSellingUnit, ProductPurchaseUnit } from '../../types';
 import { UnitsEditor } from './UnitsEditor';
 import { generateInternalCode } from '../../utils/barcode';
 import { printBarcodeLabels } from '../../utils/printBarcodeLabels';
-import { uploadProductImage, canSeeCosts } from '../../services/api';
+import { uploadProductImage, deleteCloudinaryImage, canSeeCosts } from '../../services/api';
+import { generateUniqueSku } from '../../utils/sku';
 import { reportError } from '../../utils/errorBus';
 import { SearchBox, ViewToggle, ViewMode } from '../ui/Toolbar';
 import { ProductThumb } from '../ui/ProductThumb';
@@ -65,6 +66,19 @@ export const Products: React.FC = () => {
   const [showCamera, setShowCamera] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [branchPrices, setBranchPrices] = useState<Record<string, { selling: string; buying: string }>>({});
+
+  const knownIdentifiers = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products) {
+      const canon = (p.barcode || p.sku || '').trim();
+      if (!canon) continue;
+      for (const raw of [p.barcode, p.sku]) {
+        const key = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (key.length >= 5 && !map.has(key)) map.set(key, canon);
+      }
+    }
+    return map;
+  }, [products]);
 
   const canManage = can(currentUser, 'products.manage');
   const showCosts = canSeeCosts();
@@ -204,17 +218,7 @@ export const Products: React.FC = () => {
     setShowModal(true);
   };
 
-  const resolveFreeSku = () => {
-    let n = 1;
-    while (
-      products.some(
-        (p) => p.sku.toLowerCase() === `SKU-${String(n).padStart(3, '0')}`.toLowerCase()
-      )
-    ) {
-      n += 1;
-    }
-    return `SKU-${String(n).padStart(3, '0')}`;
-  };
+  const resolveFreeSku = () => generateUniqueSku(products.map((p) => p.sku));
 
   /** Internal Code 128 barcode for a product that doesn't have a real manufacturer one. */
   const resolveFreeBarcode = () => generateInternalCode(products.map((p) => p.barcode));
@@ -222,7 +226,8 @@ export const Products: React.FC = () => {
   const handleImageUpload = async (file: File) => {
     try {
       setIsUploadingImage(true);
-      const url = await uploadProductImage(file, editingProduct?.id || `prod-${Date.now()}`);
+      const previousUrl = editingProduct?.imageUrl || formData.imageUrl || '';
+      const url = await uploadProductImage(file, editingProduct?.id || `prod-${Date.now()}`, 'products', previousUrl);
       setFormData((prev) => ({ ...prev, imageUrl: url }));
     } catch (err) {
       reportError(err, 'Image upload');
@@ -231,21 +236,25 @@ export const Products: React.FC = () => {
     }
   };
 
+  const handleRemoveImage = () => {
+    const previousUrl = formData.imageUrl;
+    setFormData((prev) => ({ ...prev, imageUrl: '' }));
+    void deleteCloudinaryImage(previousUrl);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
-    const sku = formData.sku.trim();
+    const editingId = editingProduct?.id;
+    // Never overwrite an existing product's SKU; auto-generate a tenant-unique one when blank.
+    const sku = formData.sku.trim()
+      || (editingProduct ? editingProduct.sku : generateUniqueSku(products.map((p) => p.sku)));
     const barcode = formData.barcode.trim();
     if (!formData.name.trim()) {
       setFormError('Product name is required.');
       return;
     }
-    if (!sku) {
-      setFormError('SKU is required.');
-      return;
-    }
-    const editingId = editingProduct?.id;
     const skuCollision = products.some(
       (p) => p.id !== editingId && p.sku.toLowerCase() === sku.toLowerCase()
     );
@@ -759,7 +768,7 @@ export const Products: React.FC = () => {
                     {formData.imageUrl ? (
                       <button
                         type="button"
-                        onClick={() => setFormData({ ...formData, imageUrl: '' })}
+                        onClick={handleRemoveImage}
                         className="text-xs text-red-500 hover:underline"
                       >
                         Remove
@@ -783,10 +792,11 @@ export const Products: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    SKU
+                    SKU <span className="text-xs font-normal text-slate-400">(auto-generated if blank)</span>
                   </label>
                   <input
                     type="text"
+                    placeholder="Auto-generated"
                     value={formData.sku}
                     onChange={(e) =>
                       setFormData({ ...formData, sku: e.target.value })
@@ -1131,12 +1141,18 @@ export const Products: React.FC = () => {
           <BarcodeScannerModal
             onDetected={(code) => {
               const value = code.trim();
-              setFormData((prev) => ({ ...prev, barcode: value }));
-              const collision = products.some((p) => p.id !== editingProduct?.id && p.barcode === value);
-              setFormError(collision ? `Barcode "${value}" is already used by another product. Use a different barcode.` : '');
+              const match = products.find((p) => p.barcode === value && p.id !== editingProduct?.id);
+              if (match) {
+                // Manufacturer barcode belongs to an existing product: keep its SKU untouched.
+                setFormError(`Barcode "${value}" belongs to ${match.name} (SKU ${match.sku}). Its existing SKU is preserved.`);
+              } else {
+                setFormData((prev) => ({ ...prev, barcode: value }));
+                setFormError('');
+              }
               setShowBarcodeScanner(false);
             }}
             onClose={() => setShowBarcodeScanner(false)}
+            knownIdentifiers={knownIdentifiers}
           />
         </Suspense>
       )}

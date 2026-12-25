@@ -6,8 +6,10 @@ import { colors } from '../theme';
 import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, SearchBar, FilterChips, PageHeader } from '../ui';
 import { uid } from '../lib/api';
 
+import { useT } from '../lib/i18n';
 export default function SuppliersScreen() {
-  const { data, saveSupplier, catchErr, toast } = useApp();
+  
+  const t = useT();const { data, saveSupplier, catchErr, toast } = useApp();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'phone' | 'email'>('all');
   const [open, setOpen] = useState(false);
@@ -38,11 +40,11 @@ export default function SuppliersScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Suppliers" subtitle={`${data.suppliers.length} suppliers`} right={
-        <Button label="Add" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', contactPerson: '', phone: '', email: '', address: '' }); setOpen(true); }} />
+      <PageHeader title={t('suppliers')} subtitle={`${data.suppliers.length} suppliers`} right={
+        <Button label={t('add')} variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', contactPerson: '', phone: '', email: '', address: '' }); setOpen(true); }} />
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search name, phone, contact..." />
-      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'phone' as const, label: 'Has phone' }, { id: 'email' as const, label: 'Has email' }]} value={filter} onChange={setFilter} />
+      <FilterChips items={[{ id: 'all' as const, label: t('all') }, { id: 'phone' as const, label: 'Has phone' }, { id: 'email' as const, label: 'Has email' }]} value={filter} onChange={setFilter} />
       <SectionTitle title={`Results (${list.length})`} />
       {list.length === 0 ? <Empty text="No suppliers match your search" icon="card-outline" /> : null}
       {list.map((c) => (
@@ -66,7 +68,7 @@ export default function SuppliersScreen() {
         <Input label="Phone" value={form.phone || ''} onChangeText={(t) => setForm({ ...form, phone: t })} />
         <Input label="Email" value={form.email || ''} onChangeText={(t) => setForm({ ...form, email: t })} />
         <Input label="Address" value={form.address || ''} onChangeText={(t) => setForm({ ...form, address: t })} multiline />
-        <Button label="Save" onPress={save} loading={busy} icon="checkmark" />
+        <Button label={t('save')} onPress={save} loading={busy} icon="checkmark" />
       </Sheet>
     </Screen>
   );

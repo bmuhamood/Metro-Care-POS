@@ -6,6 +6,7 @@ import { Camera, CameraView } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
 import { BARCODE_TYPES } from '../lib/barcodeScanner';
+import { createDecodeFilter } from '../lib/barcodeProtocol';
 
 export default function CameraScannerModal({ visible, onScan, onClose }: {
   visible: boolean;
@@ -13,11 +14,11 @@ export default function CameraScannerModal({ visible, onScan, onClose }: {
   onClose: () => void;
 }) {
   const [granted, setGranted] = useState<boolean | null>(null);
-  const lastScan = useRef(0);
+  const decodeFilter = useRef(createDecodeFilter());
 
   useEffect(() => {
     if (!visible) return;
-    lastScan.current = 0;
+    decodeFilter.current.reset();
     Camera.getCameraPermissionsAsync()
       .then((p) => setGranted(p.granted))
       .catch(() => setGranted(false));
@@ -33,10 +34,9 @@ export default function CameraScannerModal({ visible, onScan, onClose }: {
   };
 
   const handleScan = ({ data }: { data?: string }) => {
-    const code = String(data || '').trim();
-    const now = Date.now();
-    if (!code || now - lastScan.current < 900) return;
-    lastScan.current = now;
+    // International barcode rules: GTIN check digit + duplicate-read suppression.
+    const code = decodeFilter.current.accept(data);
+    if (!code) return;
     onScan(code);
   };
 

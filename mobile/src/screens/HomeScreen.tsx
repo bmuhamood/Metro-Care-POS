@@ -9,6 +9,7 @@ import { RootStackParamList, TabsParamList } from '../navigation/AppNavigator';
 import { Screen, Card, StatCard, Row, SectionTitle, ListItem, Badge, Button, PageHeader, SearchBar, FilterChips, Empty } from '../ui';
 import { colors } from '../theme';
 import { formatCurrency } from '../lib/format';
+import { useT } from '../lib/i18n';
 
 type Nav = CompositeNavigationProp<
   BottomTabNavigationProp<TabsParamList, 'Home'>,
@@ -20,6 +21,7 @@ const dstr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStar
 export default function HomeScreen() {
   const nav = useNavigation<Nav>();
   const { user, myBranch, data, refresh, refreshing, hasPerm } = useApp();
+  const t = useT();
   const s = data.settings;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'alerts' | 'notifications' | 'products'>('all');
@@ -103,14 +105,31 @@ export default function HomeScreen() {
 
   return (
     <Screen refresh refreshing={refreshing} onRefresh={refresh}>
-      <PageHeader title="Dashboard" subtitle={`${s.businessName} · ${myBranch?.name || 'No branch'}`} />
-      <SearchBar value={search} onChange={setSearch} placeholder="Search dashboard, products, alerts..." />
+      <PageHeader title={t('home')} subtitle={`${s.businessName} - ${myBranch?.name || 'No branch'}`} />
+
+      <Card style={{ padding: 14 }}>
+        <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }} >{t('hello')} {user?.firstName || user?.username}</Text>
+        <Text style={{ color: colors.sub, marginTop: 4, fontSize: 13 }}>{t('choose_what_to_do')}</Text>
+        <View style={{ marginTop: 12 }}>
+          <Button label={t('sell_now')} icon="cart" onPress={() => nav.navigate('POS')} />
+        </View>
+        <Row style={{ marginTop: 8 }}>
+          <View style={{ flex: 1, marginRight: 6 }}>
+            <Button label={t('add_product')} variant="outline" icon="cube-outline" onPress={() => nav.navigate('Products')} />
+          </View>
+          <View style={{ flex: 1, marginLeft: 6 }}>
+            <Button label={t('see_sales')} variant="outline" icon="receipt-outline" onPress={() => nav.navigate('Sales')} />
+          </View>
+        </Row>
+      </Card>
+
+      <SearchBar value={search} onChange={setSearch} placeholder={t('search_products_alerts')} />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'alerts' as const, label: 'Stock alerts' },
-        { id: 'notifications' as const, label: 'Notifications' }, { id: 'products' as const, label: 'Top products' },
+        { id: 'all' as const, label: t('quick_view') }, { id: 'alerts' as const, label: t('stock_alerts') },
+        { id: 'notifications' as const, label: t('messages') }, { id: 'products' as const, label: t('top_products') },
       ]} value={filter} onChange={setFilter} />
       {q && !alerts.length && !notifs.length && !topProducts.length ? (
-        <Empty text="Nothing matches your search" icon="search-outline" />
+        <Empty text={t('no_results')} icon="search-outline" />
       ) : null}
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
@@ -214,7 +233,7 @@ export default function HomeScreen() {
                   </View>
                 </View>
               ))
-            : <Text style={{ color: colors.sub }}>No sales data yet.</Text>}
+            : <Text style={{ color: colors.sub }}>{t('no_data')}.</Text>}
       </Card>
 
       </>) : null}
@@ -232,13 +251,13 @@ export default function HomeScreen() {
             </Row>
             <Text style={{ fontSize: 13, color: colors.sub }}>{p.qty} sold</Text>
           </Row>
-        )) : <Text style={{ color: colors.sub }}>No sales data yet.</Text>}
+        )) : <Text style={{ color: colors.sub }}>{t('no_data')}.</Text>}
       </Card>
 
       </>) : null}
 
       {show('alerts') ? (<>
-      <SectionTitle title="Stock alerts" />
+      <SectionTitle title={t('stock_alerts')} />
       <Card>
         {alerts.length > 0 ? alerts.map((a) => (
           <View key={a.name} style={{
@@ -272,7 +291,7 @@ export default function HomeScreen() {
         <Button label="View all" variant="subtle" onPress={() => nav.navigate('Notifications')} />
       } />
       {notifs.length === 0 ? (
-        <Card><Text style={{ color: colors.sub }}>No notifications yet.</Text></Card>
+        <Card><Text style={{ color: colors.sub }}>{t('no_data')}.</Text></Card>
       ) : (
         notifs.map((n) => (
           <ListItem

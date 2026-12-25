@@ -9,12 +9,14 @@ import { colors } from '../theme';
 import { Screen, Card, Row, Badge, Empty, SearchBar, FilterChips, PageHeader, Sheet, InfoBanner, Button, Input, Picker, Divider } from '../ui';
 import { formatCurrency, isToday } from '../lib/format';
 import { Sale } from '../lib/api';
+import { useT } from '../lib/i18n';
 
 type Filter = 'all' | 'today' | 'week' | 'credit' | 'cash' | 'returned';
 
 export default function SalesScreen() {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { data, getBranch, getProduct, returnSale, catchErr, toast, user } = useApp();
+  const t = useT();
   const s = data.settings;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -73,18 +75,18 @@ export default function SalesScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Sales" subtitle={`${list.length} sales shown`} />
-      <SearchBar value={search} onChange={setSearch} placeholder="Search invoice, customer or product..." />
+      <PageHeader title={t('sales')} subtitle={`${list.length} sales`} />
+      <SearchBar value={search} onChange={setSearch} placeholder={t('search_here')} />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'today' as const, label: 'Today' },
-        { id: 'week' as const, label: '7 days' }, { id: 'cash' as const, label: 'Cash' },
-        { id: 'credit' as const, label: 'Credit' }, { id: 'returned' as const, label: 'Returned' },
+        { id: 'all' as const, label: t('all') }, { id: 'today' as const, label: t('today') },
+        { id: 'week' as const, label: t('week') }, { id: 'cash' as const, label: t('cash') },
+        { id: 'credit' as const, label: t('credit') }, { id: 'returned' as const, label: 'Returned' },
       ]} value={filter} onChange={setFilter} />
       {user?.role === 'admin' && data.branches.length > 1 ? (
         <Picker label="Branch" value={branchId} options={[{ label: 'All branches', value: 'all' }, ...data.branches.map((b) => ({ label: b.name, value: b.id }))]} onChange={setBranchId} />
       ) : null}
 
-      {list.length === 0 ? <Empty text="No sales match your search or filters" icon="receipt-outline" /> : null}
+      {list.length === 0 ? <Empty text=" {t('no_sales_found')}" icon="receipt-outline" /> : null}
       {list.map((sl) => (
         <Card key={sl.id} style={{ padding: 12 }}>
           <Row style={{ justifyContent: 'space-between' }}>
@@ -107,7 +109,7 @@ export default function SalesScreen() {
             </View>
             {!sl.isReturned ? (
               <View style={{ flex: 1 }}>
-                <Button label="Return" variant="subtle" icon="arrow-undo-outline" onPress={() => openReturn(sl)} />
+                <Button label={t('back')} variant="subtle" icon="arrow-undo-outline" onPress={() => openReturn(sl)} />
               </View>
             ) : null}
           </Row>

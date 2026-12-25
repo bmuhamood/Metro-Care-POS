@@ -11,6 +11,7 @@ import { Screen, Card, Row, Input, Button, Sheet, Picker, SectionTitle, Empty, B
 import { formatCurrency } from '../lib/format';
 import { api, uid, Product, Category, Supplier } from '../lib/api';
 import { scanBarcode } from '../lib/barcodeScanner';
+import { generateUniqueSku } from '../lib/sku';
 import {
   IMPORT_COLUMNS, IMPORT_TEMPLATE_CSV, IMPORT_UNITS_HELP,
   ParsedProductRow, parseProductRows, readProductSheet,
@@ -30,8 +31,10 @@ const KG_PRESETS = [
 
 type Filter = 'all' | 'in_stock' | 'low' | 'active' | 'inactive';
 
+import { useT } from '../lib/i18n';
 export default function ProductsScreen() {
-  const { data, getStock, saveProduct, addStockToProduct, catchErr, toast, refresh } = useApp();
+  
+  const t = useT();const { data, getStock, saveProduct, addStockToProduct, catchErr, toast, refresh } = useApp();
   const s = data.settings;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -59,8 +62,17 @@ export default function ProductsScreen() {
     try {
       const code = await scanBarcode();
       if (code) {
-        if (target === 'barcode') fp('barcode', code);
-        else setPkgCode(code);
+        if (target === 'barcode') {
+          const pkgHit = data.productBarcodes.find((b) => b.barcode === code);
+          const matched = pkgHit
+            ? data.products.find((p) => p.id === pkgHit.productId)
+            : data.products.find((p) => p.barcode === code);
+          if (matched && matched.id !== editing) {
+            toast(`Barcode belongs to ${matched.name} (SKU ${matched.sku}). Its existing SKU is preserved.`, 'error');
+            return;
+          }
+          fp('barcode', code);
+        } else setPkgCode(code);
       }
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not scan barcode. Allow camera permission and try again.', 'error');
@@ -93,7 +105,7 @@ export default function ProductsScreen() {
   };
   const openNew = () => {
     setEditing(null);
-    setForm({ isActive: true, baseUnit: 'piece', sellingUnits: [], purchaseUnits: [], vatPercent: s.taxRate, minimumStock: s.lowStockThreshold, sellingPrice: '', buyingPrice: '' });
+    setForm({ isActive: true, sku: generateUniqueSku(data.products.map((p) => p.sku)), baseUnit: 'piece', sellingUnits: [], purchaseUnits: [], vatPercent: s.taxRate, minimumStock: s.lowStockThreshold, sellingPrice: '', buyingPrice: '' });
     setImage(null); setPkgCode(''); setStockQty(''); setStockBranchId(defaultBranchId()); setOpen(true);
   };
   const openEdit = (p: Product) => {
@@ -138,11 +150,19 @@ export default function ProductsScreen() {
 
   const save = async (withStock = false) => {
     if (!form.name) { toast('Product name is required'); return; }
+    const pid = editing || uid('prod');
+    const existingSku = editing ? (data.products.find((p) => p.id === editing)?.sku || '') : '';
+    const sku = String(form.sku || '').trim() || existingSku || generateUniqueSku(data.products.map((p) => p.sku));
+    if (data.products.some((p) => p.id !== pid && p.sku.toLowerCase() === sku.toLowerCase())) {
+      toast(`SKU "${sku}" is already used by another product. Please use a different SKU.`, 'error');
+      return;
+    }
     setBusy(true);
     try {
       const product: Product = {
-        id: editing || uid('prod'),
-        name: form.name, sku: form.sku || `SKU-${Math.floor(100000 + Math.random() * 900000)}`,
+        id: pid,
+        name: form.name,
+        sku,
         barcode: form.barcode || '', categoryId: form.categoryId || '', supplierId: form.supplierId || '',
         description: form.description || '', buyingPrice: Number(form.buyingPrice) || 0,
         sellingPrice: Number(form.sellingPrice) || 0, vatPercent: Number(form.vatPercent) || 0,
@@ -244,7 +264,7 @@ export default function ProductsScreen() {
 
     for (const r of valid) {
       try {
-        const sku = r.sku || `SKU-${Math.floor(100000 + Math.random() * 900000)}`;
+        const sku = r.sku || generateUniqueSku(seenSku);
         if (seenSku.has(sku.toLowerCase()) || seenName.has(r.name.toLowerCase())) {
           failed.push(`Row ${r.rowNumber}: "${r.name}" skipped — duplicate SKU or name`);
           continue;
@@ -333,7 +353,7 @@ export default function ProductsScreen() {
   const catOptions = data.categories.map((c) => ({ label: c.name, value: c.id }));
   const supOptions = data.suppliers.map((x) => ({ label: x.name, value: x.id }));
   const filters = [
-    { id: 'all' as const, label: 'All' },
+    { id: 'all' as const, label: t('all') },
     { id: 'in_stock' as const, label: 'In stock' },
     { id: 'low' as const, label: 'Low stock' },
     { id: 'active' as const, label: 'Active' },
@@ -342,10 +362,10 @@ export default function ProductsScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Products" subtitle={`${data.products.length} products • barcode, units and package prices`} right={
+      <PageHeader title={t('products')} subtitle={`${data.products.length} products • barcode, units and package prices`} right={
         <Row>
           <Button label="Import" variant="outline" icon="document-outline" onPress={() => { setImportRows([]); setImportResult(null); setShowImport(true); }} style={{ marginRight: 8, paddingHorizontal: 12 }} />
-          <Button label="Add" variant="outline" icon="add" onPress={openNew} style={{ paddingHorizontal: 12 }} />
+          <Button label={t('add')} variant="outline" icon="add" onPress={openNew} style={{ paddingHorizontal: 12 }} />
         </Row>
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search name, SKU or barcode..." />

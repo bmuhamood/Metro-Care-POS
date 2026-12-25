@@ -5,8 +5,10 @@ import { colors } from '../theme';
 import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, Divider, PageHeader, SearchBar, FilterChips, Picker } from '../ui';
 import { formatCurrency } from '../lib/format';
 
+import { useT } from '../lib/i18n';
 export default function CapitalScreen() {
-  const { data, addCapital, myBranch, catchErr, toast, user } = useApp();
+  
+  const t = useT();const { data, addCapital, myBranch, catchErr, toast, user } = useApp();
   const s = data.settings;
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState('');
@@ -48,11 +50,11 @@ export default function CapitalScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Capital" subtitle="Capital injections and account balance" right={
+      <PageHeader title={t('capital')} subtitle="Capital injections and account balance" right={
         <Button label="Add capital" variant="outline" icon="add-circle-outline" onPress={() => setOpen(true)} />
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search capital or branch..." />
-      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'with_capital' as const, label: 'Has capital' }, { id: 'none' as const, label: 'No capital' }]} value={filter} onChange={setFilter} />
+      <FilterChips items={[{ id: 'all' as const, label: t('all') }, { id: 'with_capital' as const, label: 'Has capital' }, { id: 'none' as const, label: 'No capital' }]} value={filter} onChange={setFilter} />
       {user?.role === 'admin' ? (
         <Picker label="Branch" value={selectedBranch} options={data.branches.filter((b) => b.isActive).map((b) => ({ label: b.name, value: b.id }))} onChange={setSelectedBranch} />
       ) : null}

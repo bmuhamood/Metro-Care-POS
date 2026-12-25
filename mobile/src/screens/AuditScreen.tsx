@@ -5,8 +5,10 @@ import { colors } from '../theme';
 import { Screen, Card, Badge, Empty, Row, SearchBar, FilterChips, PageHeader } from '../ui';
 import { formatDateTime } from '../lib/format';
 
+import { useT } from '../lib/i18n';
 export default function AuditScreen() {
-  const { data, getBranch, getUser } = useApp();
+  
+  const t = useT();const { data, getBranch, getUser } = useApp();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'create' | 'update' | 'delete' | 'sale' | 'return'>('all');
 
@@ -21,10 +23,10 @@ export default function AuditScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Audit Log" subtitle={`${list.length} recent events`} />
+      <PageHeader title={t('audit_log')} subtitle={`${list.length} recent events`} />
       <SearchBar value={search} onChange={setSearch} placeholder="Search action, user or description..." />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'create' as const, label: 'Creates' },
+        { id: 'all' as const, label: t('all') }, { id: 'create' as const, label: 'Creates' },
         { id: 'update' as const, label: 'Updates' }, { id: 'delete' as const, label: 'Deletes' },
         { id: 'sale' as const, label: 'Sales' }, { id: 'return' as const, label: 'Returns' },
       ]} value={filter} onChange={setFilter} />

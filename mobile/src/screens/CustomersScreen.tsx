@@ -9,8 +9,10 @@ import { uid } from '../lib/api';
 
 type Filter = 'all' | 'owing' | 'active' | 'inactive';
 
+import { useT } from '../lib/i18n';
 export default function CustomersScreen() {
-  const { data, saveCustomer, catchErr, toast } = useApp();
+  
+  const t = useT();const { data, saveCustomer, catchErr, toast } = useApp();
   const s = data.settings;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -51,11 +53,11 @@ export default function CustomersScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Customers" subtitle={`${data.customers.length} customers`} right={
-        <Button label="Add" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', phone: '', email: '', address: '' }); setOpen(true); }} />
+      <PageHeader title={t('customers')} subtitle={`${data.customers.length} customers`} right={
+        <Button label={t('add')} variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', phone: '', email: '', address: '' }); setOpen(true); }} />
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search name, phone, address..." />
-      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'owing' as const, label: 'Has credit' }, { id: 'active' as const, label: 'Active' }, { id: 'inactive' as const, label: 'Inactive' }]} value={filter} onChange={setFilter} />
+      <FilterChips items={[{ id: 'all' as const, label: t('all') }, { id: 'owing' as const, label: 'Has credit' }, { id: 'active' as const, label: 'Active' }, { id: 'inactive' as const, label: 'Inactive' }]} value={filter} onChange={setFilter} />
       <SectionTitle title={`Results (${list.length})`} />
       {list.length === 0 ? <Empty text="No customers match your search" icon="people-outline" /> : null}
       {list.map((c) => (
@@ -78,7 +80,7 @@ export default function CustomersScreen() {
         <Input label="Phone" value={form.phone || ''} onChangeText={(t) => setForm({ ...form, phone: t })} />
         <Input label="Email" value={form.email || ''} onChangeText={(t) => setForm({ ...form, email: t })} />
         <Input label="Address" value={form.address || ''} onChangeText={(t) => setForm({ ...form, address: t })} multiline />
-        <Button label="Save" onPress={save} loading={busy} icon="checkmark" />
+        <Button label={t('save')} onPress={save} loading={busy} icon="checkmark" />
       </Sheet>
     </Screen>
   );

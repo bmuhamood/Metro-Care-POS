@@ -4,8 +4,10 @@ import { useStore } from '../../store/useStore';
 import { uploadProductImage } from '../../services/api';
 import { reportError } from '../../utils/errorBus';
 import { FormError } from '../ui/FormError';
+import { useI18n } from '../../utils/i18n';
 
 export const Settings: React.FC = () => {
+  const { lang, setLang, t } = useI18n();
   const { settings, updateSettings } = useStore();
   const [formData, setFormData] = useState(settings);
   const [saved, setSaved] = useState(false);
@@ -43,8 +45,19 @@ export const Settings: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between flex-wrap gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-800 dark:text-white">Settings</h2>
+          <h2 className="text-2xl font-bold text-slate-800 dark:text-white">{t('settings')}</h2>
           <p className="text-slate-500">Configure your system preferences</p>
+        </div>
+      </div>
+
+      <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-700">
+          <h3 className="font-semibold text-slate-800 dark:text-white">{t('app_language')}</h3>
+          <p className="text-sm text-slate-500 mt-1">{t('choose_language')}</p>
+        </div>
+        <div className="p-4 flex gap-3">
+          <button type="button" onClick={() => setLang('en')} className={`px-4 py-2 rounded-lg font-medium border ${lang === 'en' ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600'}`}>English</button>
+          <button type="button" onClick={() => setLang('lg')} className={`px-4 py-2 rounded-lg font-medium border ${lang === 'lg' ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600'}`}>Luganda</button>
         </div>
       </div>
 
@@ -53,12 +66,12 @@ export const Settings: React.FC = () => {
         <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
           <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2">
             <Building2 size={20} className="text-slate-600 dark:text-slate-400" />
-            <h3 className="font-semibold text-slate-800 dark:text-white">Business Information</h3>
+            <h3 className="font-semibold text-slate-800 dark:text-white">{t('business_information')}</h3>
           </div>
           <div className="p-6 space-y-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Business Name
+                {t('business_name')}
               </label>
               <input
                 type="text"
@@ -69,7 +82,7 @@ export const Settings: React.FC = () => {
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Address
+                {t('address')}
               </label>
               <input
                 type="text"
@@ -81,7 +94,7 @@ export const Settings: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Phone
+                  {t('phone')}
                 </label>
                 <input
                   type="tel"
@@ -92,7 +105,7 @@ export const Settings: React.FC = () => {
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Email
+                  {t('email')}
                 </label>
                 <input
                   type="email"
@@ -106,7 +119,7 @@ export const Settings: React.FC = () => {
             {/* Logo Upload */}
             <div className="mb-2">
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Business Logo
+                {t('business_logo')}
               </label>
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700 flex items-center justify-center shrink-0 border border-slate-200 dark:border-slate-600">
@@ -132,7 +145,7 @@ export const Settings: React.FC = () => {
                     }
                     setError('');
                     try {
-                      const url = await uploadProductImage(file, 'logo');
+                      const url = await uploadProductImage(file, 'logo', 'logos', formData.logoUrl);
                       const updated = { ...formData, logoUrl: url };
                       setFormData(updated);
                       updateSettings(updated);
@@ -153,7 +166,7 @@ export const Settings: React.FC = () => {
         <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
           <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2">
             <SettingsIcon size={20} className="text-slate-600 dark:text-slate-400" />
-            <h3 className="font-semibold text-slate-800 dark:text-white">System Settings</h3>
+            <h3 className="font-semibold text-slate-800 dark:text-white">{t('system_settings')}</h3>
           </div>
           <div className="p-6 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -217,7 +230,7 @@ export const Settings: React.FC = () => {
         <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
           <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2">
             <FileText size={20} className="text-slate-600 dark:text-slate-400" />
-            <h3 className="font-semibold text-slate-800 dark:text-white">Receipt Settings</h3>
+            <h3 className="font-semibold text-slate-800 dark:text-white">{t('receipt_settings')}</h3>
           </div>
           <div className="p-6 space-y-4">
             <div>
@@ -254,7 +267,7 @@ export const Settings: React.FC = () => {
             }`}
           >
             <Save size={18} />
-            {saved ? 'Saved!' : 'Save Settings'}
+            {saved ? t('saved') : t('save_settings')}
           </button>
         </div>
       </form>

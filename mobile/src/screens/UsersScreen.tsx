@@ -9,8 +9,10 @@ import { formatDateTime } from '../lib/format';
 
 type Filter = 'all' | 'admin' | 'cashier' | 'active' | 'inactive';
 
+import { useT } from '../lib/i18n';
 export default function UsersScreen() {
-  const { data, saveUser, catchErr, toast, user } = useApp();
+  
+  const t = useT();const { data, saveUser, catchErr, toast, user } = useApp();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [password, setPassword] = useState('');
@@ -55,12 +57,12 @@ export default function UsersScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Users" subtitle={`${list.length} of ${data.users.length} accounts`} right={
-        <Button label="Add" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ role: 'cashier' }); setOpen(true); }} />
+      <PageHeader title={t('users')} subtitle={`${list.length} of ${data.users.length} accounts`} right={
+        <Button label={t('add')} variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ role: 'cashier' }); setOpen(true); }} />
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search name, username or branch..." />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'admin' as const, label: 'Admins' },
+        { id: 'all' as const, label: t('all') }, { id: 'admin' as const, label: 'Admins' },
         { id: 'cashier' as const, label: 'Cashiers' }, { id: 'active' as const, label: 'Active' },
         { id: 'inactive' as const, label: 'Inactive' },
       ]} value={filter} onChange={setFilter} />
@@ -82,7 +84,7 @@ export default function UsersScreen() {
               <PressableT label={u.isActive ? 'Deactivate' : 'Activate'} color={colors.danger}
                 onPress={async () => { try { await saveUser({ ...u, isActive: !u.isActive } as any); } catch (e) { catchErr(e, 'Could not update user'); } }} />
             ) : null}
-            <PressableT label="Edit" color={colors.primary} onPress={() => { setEditing(u.id); setForm(u); setOpen(true); }} />
+            <PressableT label={t('edit')} color={colors.primary} onPress={() => { setEditing(u.id); setForm(u); setOpen(true); }} />
             <PressableT label="Reset password" color={colors.warning} onPress={() => { setEditing(u.id); setForm(u); setOpen(true); setPassword('__reset__'); }} />
           </Row>
         </Card>

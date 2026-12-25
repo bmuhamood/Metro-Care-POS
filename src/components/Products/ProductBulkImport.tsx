@@ -4,6 +4,7 @@ import { api } from '../../services/api';
 import { useStore } from '../../store/useStore';
 import { notifySuccess, reportError } from '../../utils/errorBus';
 import { Product, Category, Supplier } from '../../types';
+import { generateUniqueSku } from '../../utils/sku';
 import {
   IMPORT_COLUMNS, IMPORT_TEMPLATE_CSV, IMPORT_UNITS_HELP,
   ParsedProductRow, parseProductRows, readProductSheet,
@@ -58,7 +59,7 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
 
     for (const r of validRows) {
       try {
-        const sku = r.sku || `SKU-${Math.floor(100000 + Math.random() * 900000)}`;
+        const sku = r.sku || generateUniqueSku(seenSku);
         if (seenSku.has(sku.toLowerCase()) || seenName.has(r.name.toLowerCase())) {
           failed.push(`Row ${r.rowNumber}: "${r.name}" skipped — duplicate SKU or product name`);
           continue;

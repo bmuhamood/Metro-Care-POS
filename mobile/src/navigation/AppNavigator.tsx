@@ -3,9 +3,11 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme';
 import { useApp } from '../context/AppContext';
 import { Empty, Screen } from '../ui';
+import { useT } from '../lib/i18n';
 
 import LoginScreen from '../screens/LoginScreen';
 import HomeScreen from '../screens/HomeScreen';
@@ -68,34 +70,46 @@ const Tab = createBottomTabNavigator<TabsParamList>();
 
 function Guard({ module, children }: { module: string; children: React.ReactNode }) {
   const { hasPerm } = useApp();
+  const t = useT();
   if (hasPerm(module)) return <>{children}</>;
   return (
     <Screen>
-      <Empty text="You do not have permission to access this screen" icon="lock-closed-outline" />
+      <Empty text={t('admin_only')} icon="lock-closed-outline" />
     </Screen>
   );
 }
 
 function Tabs() {
+  const insets = useSafeAreaInsets();
+  const t = useT();
+  const bottom = Math.max(insets.bottom, 8);
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.sub,
+        tabBarHideOnKeyboard: true,
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '700', marginBottom: 2 },
         tabBarIcon: ({ color, size }) => {
           const icons: Record<string, keyof typeof Ionicons.glyphMap> = {
-            Home: 'home', POS: 'cart', Sales: 'receipt', Menu: 'menu',
+            Home: 'home', POS: 'cart', Sales: 'receipt', Menu: 'grid',
           };
-          return <Ionicons name={icons[route.name]} size={size} color={color} />;
+          return <Ionicons name={icons[route.name]} size={size + 2} color={color} />;
         },
-        tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.border },
+        tabBarStyle: {
+          backgroundColor: colors.card,
+          borderTopColor: colors.border,
+          height: 58 + bottom,
+          paddingBottom: bottom,
+          paddingTop: 8,
+        },
       })}
     >
-      <Tab.Screen name="Home" component={HomeScreen} />
-      <Tab.Screen name="POS" component={PosScreen} />
-      <Tab.Screen name="Sales" component={SalesScreen} />
-      <Tab.Screen name="Menu" component={MenuScreen} />
+      <Tab.Screen name="Home" component={HomeScreen} options={{ tabBarLabel: t('home') }} />
+      <Tab.Screen name="POS" component={PosScreen} options={{ tabBarLabel: t('sell') }} />
+      <Tab.Screen name="Sales" component={SalesScreen} options={{ tabBarLabel: t('sales') }} />
+      <Tab.Screen name="Menu" component={MenuScreen} options={{ tabBarLabel: t('more') }} />
     </Tab.Navigator>
   );
 }

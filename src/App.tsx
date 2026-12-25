@@ -32,28 +32,32 @@ const CashCredits = lazy(() => import('./components/CashCredits/CashCredits').th
 const Branches = lazy(() => import('./components/Branches/Branches').then((m) => ({ default: m.Branches })));
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { can, PAGE_PERMISSIONS } from './utils/permissions';
+import { useT } from './utils/i18n';
 
 const Subscription = lazy(() => import('./components/Subscription/Subscription').then((m) => ({ default: m.Subscription })));
 const PlatformAdmin = lazy(() => import('./components/Platform/PlatformAdmin').then((m) => ({ default: m.PlatformAdmin })));
 
-const AccessDenied: React.FC<{ onHome: () => void }> = ({ onHome }) => (
-  <div className="min-h-[60vh] flex flex-col items-center justify-center text-center gap-3">
-    <div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center">
-      <ShieldAlert size={32} className="text-red-500" />
+const AccessDenied: React.FC<{ onHome: () => void }> = ({ onHome }) => {
+  const t = useT();
+  return (
+    <div className="min-h-[60vh] flex flex-col items-center justify-center text-center gap-3">
+      <div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 rounded-full flex items-center justify-center">
+        <ShieldAlert size={32} className="text-red-500" />
+      </div>
+      <h2 className="text-xl font-semibold text-slate-800 dark:text-white">{t('access_denied')}</h2>
+      <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm">
+        {t('access_denied_msg')}
+      </p>
+      <button
+        onClick={onHome}
+        className="mt-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg flex items-center gap-2 transition-colors"
+      >
+        <ArrowLeft size={18} />
+        {t('back_to_dashboard')}
+      </button>
     </div>
-    <h2 className="text-xl font-semibold text-slate-800 dark:text-white">Access Denied</h2>
-    <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm">
-      You don't have permission to access this section. Please contact your administrator if you need access.
-    </p>
-    <button
-      onClick={onHome}
-      className="mt-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg flex items-center gap-2 transition-colors"
-    >
-      <ArrowLeft size={18} />
-      Back to Dashboard
-    </button>
-  </div>
-);
+  );
+};
 
 function App() {
   const { isAuthenticated, isBootSyncing, currentUser } = useStore();

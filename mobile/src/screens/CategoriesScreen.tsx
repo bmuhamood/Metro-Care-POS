@@ -6,8 +6,10 @@ import { colors } from '../theme';
 import { Screen, Card, Row, Input, Button, Sheet, SectionTitle, Empty, SearchBar, FilterChips, PageHeader, Badge } from '../ui';
 import { uid } from '../lib/api';
 
+import { useT } from '../lib/i18n';
 export default function CategoriesScreen() {
-  const { data, saveCategory, catchErr, toast } = useApp();
+  
+  const t = useT();const { data, saveCategory, catchErr, toast } = useApp();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [open, setOpen] = useState(false);
@@ -39,11 +41,11 @@ export default function CategoriesScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Categories" subtitle={`${data.categories.length} categories`} right={
-        <Button label="Add" variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', description: '' }); setOpen(true); }} />
+      <PageHeader title={t('categories')} subtitle={`${data.categories.length} categories`} right={
+        <Button label={t('add')} variant="outline" icon="add" onPress={() => { setEditing(null); setForm({ name: '', description: '' }); setOpen(true); }} />
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search categories..." />
-      <FilterChips items={[{ id: 'all' as const, label: 'All' }, { id: 'active' as const, label: 'Active' }, { id: 'inactive' as const, label: 'Inactive' }]} value={filter} onChange={setFilter} />
+      <FilterChips items={[{ id: 'all' as const, label: t('all') }, { id: 'active' as const, label: 'Active' }, { id: 'inactive' as const, label: 'Inactive' }]} value={filter} onChange={setFilter} />
       <SectionTitle title={`Results (${list.length})`} />
       {list.length === 0 ? <Empty text="No categories match your search" icon="pricetags-outline" /> : null}
       {list.map((c) => (
@@ -62,7 +64,7 @@ export default function CategoriesScreen() {
       <Sheet visible={open} title={editing ? 'Edit category' : 'New category'} onClose={() => setOpen(false)}>
         <Input label="Name *" value={form.name} onChangeText={(t) => setForm({ ...form, name: t })} />
         <Input label="Description" value={form.description} onChangeText={(t) => setForm({ ...form, description: t })} multiline />
-        <Button label="Save" onPress={save} loading={busy} icon="checkmark" />
+        <Button label={t('save')} onPress={save} loading={busy} icon="checkmark" />
       </Sheet>
     </Screen>
   );

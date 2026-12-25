@@ -10,8 +10,10 @@ import { colors } from '../theme';
 import { Screen, Card, Row, Divider, Button, Empty, PageHeader, SearchBar } from '../ui';
 import { formatCurrency, formatDateTime, formatDate } from '../lib/format';
 
+import { useT } from '../lib/i18n';
 export default function ReceiptScreen() {
-  const route = useRoute<RouteProp<RootStackParamList, 'Receipt'>>();
+  
+  const t = useT();const route = useRoute<RouteProp<RootStackParamList, 'Receipt'>>();
   const { data, getBranch, getProduct, getUser, user, catchErr } = useApp();
   const s = data.settings;
   const sale = data.sales.find((x) => x.id === route.params.id);

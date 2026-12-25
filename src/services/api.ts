@@ -24,6 +24,7 @@ import type {
   User,
 } from '../types';
 import { supabase, isSupabaseConfigured } from './supabase';
+import { uploadCloudinaryImage, type UploadCategory } from './cloudinary';
 import { getActiveTenantId, loginEmail, normalizeLogin, resolveActiveBusiness, setActiveTenantId } from './tenant';
 import { reportError } from '../utils/errorBus';
 
@@ -90,19 +91,45 @@ export const clearAllData = async () => {
   throw new Error('Resetting all data is disabled. Contact the platform administrator.');
 };
 
-/** Upload a product image to Supabase Storage and return its public URL. */
-export const uploadProductImage = async (file: File, key: string): Promise<string> => {
+/**
+ * Upload an image through the server-signed Cloudinary endpoint and return its HTTPS URL.
+ * The Cloudinary API secret is never present in browser code.
+ */
+export const uploadProductImage = async (
+  file: File,
+  key: string,
+  category: UploadCategory = 'products',
+  previousUrl?: string | null,
+): Promise<string> => uploadCloudinaryImage(file, key, category, previousUrl);
+
+/** Delete a previous Cloudinary image owned by the active tenant. */
+export { deleteCloudinaryImage } from './cloudinary';
+
+/**
+ * Look up a product by barcode, SKU, or other printed identifier (used by OCR fallback
+ * and manufacturer-barcode SKU preservation). Tenant scoping is enforced by RLS.
+ */
+export const findProductByIdentifier = async (identifier: string): Promise<Product | null> => {
   guardConfigured();
-  const extension = (file.name.split('.').pop() || 'png').replace(/[^a-zA-Z0-9]/g, '');
-  const tenantId = getActiveTenantId();
-  if (!tenantId) throw new Error('No active business selected.');
-  const path = `${tenantId}/products/${key}-${Date.now()}.${extension}`;
-  const { error } = await supabase.storage
-    .from('product-images')
-    .upload(path, file, { upsert: true, contentType: file.type });
-  if (error) throw new Error(friendlyDbError(error.message));
-  const { data } = supabase.storage.from('product-images').getPublicUrl(path);
-  return data.publicUrl;
+  const code = String(identifier || '').trim();
+  if (!code || /[%(),]/.test(code)) return null;
+  let { data } = await supabase.from('products').select('*').eq('barcode', code).limit(1).maybeSingle();
+  if (!data) {
+    ({ data } = await supabase.from('products').select('*').ilike('sku', code).limit(1).maybeSingle());
+  }
+  if (data) return productFromDb(data);
+  // Fall back to package / secondary barcodes (case-insensitive where needed).
+  const { data: pkg } = await supabase
+    .from('product_barcodes')
+    .select('product_id, barcode')
+    .eq('barcode', code)
+    .limit(1)
+    .maybeSingle();
+  if (pkg?.product_id) {
+    const { data: prod } = await supabase.from('products').select('*').eq('id', pkg.product_id).maybeSingle();
+    if (prod) return productFromDb(prod);
+  }
+  return null;
 };
 
 /**

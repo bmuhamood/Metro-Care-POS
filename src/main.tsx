@@ -4,6 +4,7 @@ import './index.css';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary';
 import { ErrorToast } from './components/ErrorBoundary/ErrorToast';
+import { LanguageProvider } from './utils/i18n';
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
@@ -12,7 +13,9 @@ if (!rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
       <ErrorBoundary label="Initialization">
-        <App />
+        <LanguageProvider>
+          <App />
+        </LanguageProvider>
       </ErrorBoundary>
       <ErrorToast />
     </StrictMode>

@@ -27,6 +27,7 @@ import {
 import { useStore } from '../../store/useStore';
 import { api } from '../../services/api';
 import { PAGE_PERMISSIONS, can } from '../../utils/permissions';
+import { useT } from '../../utils/i18n';
 
 interface SidebarProps {
   activePage: string;
@@ -41,32 +42,32 @@ interface NavItem {
   icon: React.ReactNode;
 }
 
-const navItems: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
-  { id: 'pos', label: 'Point of Sale', icon: <ShoppingCart size={20} /> },
-  { id: 'quick-sales', label: 'Quick Sale Buttons', icon: <Zap size={20} /> },
-  { id: 'products', label: 'Products', icon: <Package size={20} /> },
-  { id: 'branches', label: 'Branches', icon: <Store size={20} /> },
-  { id: 'categories', label: 'Categories', icon: <FolderTree size={20} /> },
-  { id: 'suppliers', label: 'Suppliers', icon: <Truck size={20} /> },
-  { id: 'customers', label: 'Customers', icon: <Users size={20} /> },
-  { id: 'stock', label: 'Stock Management', icon: <Warehouse size={20} /> },
-  { id: 'add-stock', label: 'Add Stock', icon: <Plus size={20} /> },
-  { id: 'stock-request', label: 'Request Stock', icon: <Package size={20} /> },
-  { id: 'stock-approval', label: 'Stock Approval (HQ)', icon: <CheckCircle size={20} /> },
-  { id: 'capital', label: 'Capital & Account', icon: <Wallet size={20} /> },
-  { id: 'transfers', label: 'Stock Transfers', icon: <ArrowLeftRight size={20} /> },
-  { id: 'sales', label: 'Sales History', icon: <BarChart3 size={20} /> },
-  { id: 'expenses', label: 'Expenses', icon: <Receipt size={20} /> },
-  { id: 'credits', label: 'Credit Sales', icon: <CreditCard size={20} /> },
-  { id: 'cash-credits', label: 'Cash Credits', icon: <HandCoins size={20} /> },
-  { id: 'reports', label: 'Reports', icon: <BarChart3 size={20} /> },
-  { id: 'notifications', label: 'Notifications', icon: <Bell size={20} /> },
-  { id: 'users', label: 'Users', icon: <UserCircle size={20} /> },
-  { id: 'audit', label: 'Audit Trail', icon: <History size={20} /> },
-  { id: 'settings', label: 'Settings', icon: <Settings size={20} /> },
-  { id: 'subscription', label: 'Subscription', icon: <CreditCard size={20} /> },
-  { id: 'platform', label: 'Platform Admin', icon: <Wallet size={20} /> },
+const buildNavItems = (t: (key: string) => string): NavItem[] => [
+  { id: 'dashboard', label: t('dashboard'), icon: <LayoutDashboard size={20} /> },
+  { id: 'pos', label: t('point_of_sale'), icon: <ShoppingCart size={20} /> },
+  { id: 'quick-sales', label: t('quick_sales'), icon: <Zap size={20} /> },
+  { id: 'products', label: t('products'), icon: <Package size={20} /> },
+  { id: 'branches', label: t('branches'), icon: <Store size={20} /> },
+  { id: 'categories', label: t('categories'), icon: <FolderTree size={20} /> },
+  { id: 'suppliers', label: t('suppliers'), icon: <Truck size={20} /> },
+  { id: 'customers', label: t('customers'), icon: <Users size={20} /> },
+  { id: 'stock', label: t('stock_management'), icon: <Warehouse size={20} /> },
+  { id: 'add-stock', label: t('add_stock'), icon: <Plus size={20} /> },
+  { id: 'stock-request', label: t('stock_requests'), icon: <Package size={20} /> },
+  { id: 'stock-approval', label: t('stock_approval'), icon: <CheckCircle size={20} /> },
+  { id: 'capital', label: t('capital_account'), icon: <Wallet size={20} /> },
+  { id: 'transfers', label: t('transfers'), icon: <ArrowLeftRight size={20} /> },
+  { id: 'sales', label: t('sales_history'), icon: <BarChart3 size={20} /> },
+  { id: 'expenses', label: t('expenses'), icon: <Receipt size={20} /> },
+  { id: 'credits', label: t('credit_sales'), icon: <CreditCard size={20} /> },
+  { id: 'cash-credits', label: t('cash_credits'), icon: <HandCoins size={20} /> },
+  { id: 'reports', label: t('reports'), icon: <BarChart3 size={20} /> },
+  { id: 'notifications', label: t('notifications'), icon: <Bell size={20} /> },
+  { id: 'users', label: t('users'), icon: <UserCircle size={20} /> },
+  { id: 'audit', label: t('audit_log'), icon: <History size={20} /> },
+  { id: 'settings', label: t('settings'), icon: <Settings size={20} /> },
+  { id: 'subscription', label: t('subscription'), icon: <CreditCard size={20} /> },
+  { id: 'platform', label: t('platform_admin'), icon: <Wallet size={20} /> },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -76,6 +77,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
 }) => {
   const { currentUser, logout, getUnreadNotificationCount, settings } = useStore();
+  const t = useT();
+  const navItems = React.useMemo(() => buildNavItems(t), [t]);
   const unreadCount = getUnreadNotificationCount();
   const [isPlatformAdmin, setIsPlatformAdmin] = React.useState(false);
   React.useEffect(() => { void api.amIPlatformAdmin().then(setIsPlatformAdmin).catch(() => setIsPlatformAdmin(false)); }, []);
@@ -182,7 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="w-full flex items-center gap-2 px-3 py-2 text-slate-400 hover:bg-slate-700/50 hover:text-white rounded-lg transition-colors"
           >
             <LogOut size={18} />
-            <span>Logout</span>
+            <span>{t('logout')}</span>
           </button>
         </div>
       </aside>

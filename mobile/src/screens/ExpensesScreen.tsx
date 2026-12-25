@@ -8,8 +8,10 @@ import { formatCurrency, formatDate } from '../lib/format';
 
 const CATEGORIES = ['Rent', 'Utilities', 'Transport', 'Supplies', 'Salaries', 'Marketing', 'Maintenance', 'Other'];
 
+import { useT } from '../lib/i18n';
 export default function ExpensesScreen() {
-  const { data, addExpense, deleteExpense, myBranch, catchErr, toast } = useApp();
+  
+  const t = useT();const { data, addExpense, deleteExpense, myBranch, catchErr, toast } = useApp();
   const s = data.settings;
   const [open, setOpen] = useState(false);
   const [cat, setCat] = useState('Other');
@@ -45,15 +47,15 @@ export default function ExpensesScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Expenses" subtitle={`Total shown: ${formatCurrency(total, s)}`} right={
-        <Button label="Add" variant="outline" icon="add" onPress={() => setOpen(true)} />
+      <PageHeader title={t('expenses')} subtitle={`Total shown: ${formatCurrency(total, s)}`} right={
+        <Button label={t('add')} variant="outline" icon="add" onPress={() => setOpen(true)} />
       } />
       <Card>
         <Text style={{ color: colors.sub }}>Total expenses ({myBranch?.name || '-'})</Text>
         <Text style={{ fontSize: 22, fontWeight: '800', color: colors.danger }}>{formatCurrency(total, s)}</Text>
       </Card>
       <SearchBar value={search} onChange={setSearch} placeholder="Search category, description or amount..." />
-      <FilterChips items={[{ id: 'all', label: 'All' }, ...CATEGORIES.map((c) => ({ id: c, label: c }))]} value={filter} onChange={setFilter} />
+      <FilterChips items={[{ id: 'all', label: t('all') }, ...CATEGORIES.map((c) => ({ id: c, label: c }))]} value={filter} onChange={setFilter} />
       <SectionTitle title={`Records (${list.length})`} />
       {list.length === 0 ? <Empty text="No expenses match your search" icon="wallet-outline" /> : null}
       {list.map((e) => (

@@ -8,8 +8,10 @@ import { formatDateTime } from '../lib/format';
 
 type Filter = 'all' | 'incoming' | 'outgoing' | 'pending' | 'completed';
 
+import { useT } from '../lib/i18n';
 export default function TransfersScreen() {
-  const { data, createTransfer, completeTransfer, myBranch, getBranch, getProduct, catchErr, toast } = useApp();
+  
+  const t = useT();const { data, createTransfer, completeTransfer, myBranch, getBranch, getProduct, catchErr, toast } = useApp();
   const [open, setOpen] = useState(false);
   const [toBranch, setToBranch] = useState('');
   const [productId, setProductId] = useState('');
@@ -86,12 +88,12 @@ export default function TransfersScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Transfers" subtitle={myBranch?.name || 'Branch stock transfers'} right={
+      <PageHeader title={t('transfers')} subtitle={myBranch?.name || 'Branch stock transfers'} right={
         <Button label="Transfer" variant="outline" icon="swap-horizontal" onPress={() => setOpen(true)} />
       } />
       <SearchBar value={search} onChange={setSearch} placeholder="Search branch, product or status..." />
       <FilterChips items={[
-        { id: 'all' as const, label: 'All' }, { id: 'incoming' as const, label: 'Incoming' },
+        { id: 'all' as const, label: t('all') }, { id: 'incoming' as const, label: 'Incoming' },
         { id: 'outgoing' as const, label: 'Outgoing' }, { id: 'pending' as const, label: 'Pending' },
         { id: 'completed' as const, label: 'Completed' },
       ]} value={filter} onChange={setFilter} />
@@ -156,7 +158,7 @@ export default function TransfersScreen() {
         <Picker label="Product" value={productId} options={[{ label: 'Select product', value: '' }, ...productOptions]} onChange={(v) => { if (v) { addProduct(v, Number(qty) || 1); } else { setProductId(''); } }} />
         <Row>
           <View style={{ flex: 1, marginRight: 8 }}><Input label="Quantity" keyboardType="numeric" value={qty} onChangeText={setQty} placeholder="1" /></View>
-          <View style={{ flex: 1, justifyContent: 'flex-end' }}><Button label="Add" variant="subtle" onPress={addLine} disabled={!productId} /></View>
+          <View style={{ flex: 1, justifyContent: 'flex-end' }}><Button label={t('add')} variant="subtle" onPress={addLine} disabled={!productId} /></View>
         </Row>
         <Input label="Notes" value={notes} onChangeText={setNotes} multiline />
         <Button label="Send transfer" onPress={submit} loading={busy} icon="paper-plane" />

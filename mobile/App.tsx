@@ -1,4 +1,4 @@
-import { StatusBar } from 'expo-status-bar';
+﻿import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from './src/context/AppContext';
@@ -10,6 +10,7 @@ import { registerScannerFallback } from './src/lib/barcodeScanner';
 import { View, Text, ActivityIndicator, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from './src/theme';
+import { LanguageProvider, useT } from './src/lib/i18n';
 
 const FLASH_STYLE = {
   success: { bg: '#0f766e', icon: 'checkmark-circle' as const },
@@ -18,7 +19,8 @@ const FLASH_STYLE = {
 };
 
 function SubscriptionGate() {
-  const { subscription, refreshSubscription, logout } = useApp();
+  const { refreshSubscription, logout } = useApp();
+  const t = useT();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
@@ -26,9 +28,9 @@ function SubscriptionGate() {
             <View style={{ width: 62, height: 62, borderRadius: 18, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
               <Ionicons name="lock-closed" size={28} color="#fff" />
             </View>
-            <Text style={{ fontSize: 21, fontWeight: '800', color: colors.primary, marginTop: 12 }}>Subscription ended</Text>
+            <Text style={{ fontSize: 21, fontWeight: '800', color: colors.primary, marginTop: 12 }}>{t('subscription_ended')}</Text>
             <Text style={{ color: colors.sub, textAlign: 'center', marginTop: 6, fontSize: 13 }}>
-              Your 7-day payment allowance has finished. Your data is safe; submit a payment to unlock selling and editing.
+              {t('subscription_ended_msg')}
             </Text>
           </View>
           <SubscriptionPaymentForm />
@@ -36,10 +38,10 @@ function SubscriptionGate() {
             onPress={() => void refreshSubscription()}
             style={{ alignSelf: 'center', paddingVertical: 12, marginTop: 6 }}
           >
-            <Text style={{ color: colors.primary, fontWeight: '700' }}>I already paid - check status</Text>
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>{t('already_paid_check')}</Text>
           </Pressable>
           <Pressable onPress={logout} style={{ alignSelf: 'center', paddingVertical: 8 }}>
-            <Text style={{ color: colors.sub }}>Sign out</Text>
+            <Text style={{ color: colors.sub }}>{t('logout')}</Text>
           </Pressable>
         </ScrollView>
     </SafeAreaView>
@@ -67,7 +69,6 @@ function Root() {
     return () => clearTimeout(t);
   }, [flash, clearFlash]);
 
-  // Global safety net: unexpected JS errors and unhandled promise rejections show a readable message.
   useEffect(() => {
     const g: any = globalThis as any;
     const original = g.ErrorUtils?.getGlobalHandler?.();
@@ -87,11 +88,12 @@ function Root() {
     };
   }, [catchErr]);
 
+  const t = useT();
   if (loading) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary }}>
         <Text style={{ fontSize: 28, fontWeight: '900', color: '#fff', marginBottom: 6 }}>Metro Care POS</Text>
-        <Text style={{ color: '#c7d8ee', marginBottom: 18, fontSize: 13 }}>Loading your business...</Text>
+        <Text style={{ color: '#c7d8ee', marginBottom: 18, fontSize: 13 }}>{t('loading_business')}</Text>
         <ActivityIndicator color="#fff" />
       </View>
     );
@@ -134,7 +136,7 @@ function Root() {
           }}
         >
           <Ionicons name="cloud-offline-outline" size={14} color={colors.warning} style={{ marginRight: 6 }} />
-          <Text style={{ color: colors.warning, fontWeight: '700', fontSize: 12 }}>Offline - reconnecting...</Text>
+          <Text style={{ color: colors.warning, fontWeight: '700', fontSize: 12 }}>{t('offline_reconnecting')}</Text>
         </View>
       ) : null}
       {flash ? (
@@ -160,11 +162,13 @@ function Root() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AppProvider>
-        <ErrorBoundary>
-          <Root />
-        </ErrorBoundary>
-      </AppProvider>
+      <LanguageProvider>
+        <AppProvider>
+          <ErrorBoundary>
+            <Root />
+          </ErrorBoundary>
+        </AppProvider>
+      </LanguageProvider>
     </SafeAreaProvider>
   );
 }

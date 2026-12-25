@@ -8,8 +8,10 @@ import { formatCurrency, formatDate } from '../lib/format';
 type Tab = 'summary' | 'sales' | 'expenses' | 'credits';
 type Period = 'all' | 'today' | 'week' | 'month';
 
+import { useT } from '../lib/i18n';
 export default function ReportsScreen() {
-  const { data, myBranch, catchErr } = useApp();
+  
+  const t = useT();const { data, myBranch, catchErr } = useApp();
   const s = data.settings;
   const [tab, setTab] = useState<Tab>('summary');
   const [period, setPeriod] = useState<Period>('all');
@@ -75,7 +77,7 @@ export default function ReportsScreen() {
 
   return (
     <Screen>
-      <PageHeader title="Reports" subtitle={myBranch?.name || 'All branches'} right={
+      <PageHeader title={t('reports')} subtitle={myBranch?.name || 'All branches'} right={
         <Button label="Share" variant="outline" icon="share-outline" onPress={share} />
       } />
       <Row style={{ marginBottom: 10 }}>
@@ -87,8 +89,8 @@ export default function ReportsScreen() {
         ))}
       </Row>
       <FilterChips items={[
-        { id: 'all' as const, label: 'All time' }, { id: 'today' as const, label: 'Today' },
-        { id: 'week' as const, label: '7 days' }, { id: 'month' as const, label: '30 days' },
+        { id: 'all' as const, label: 'All time' }, { id: 'today' as const, label: t('today') },
+        { id: 'week' as const, label: t('week') }, { id: 'month' as const, label: '30 days' },
       ]} value={period} onChange={setPeriod} />
       <SearchBar value={search} onChange={setSearch} placeholder={tab === 'summary' ? 'Search report details...' : `Search ${tab}...`} />
 

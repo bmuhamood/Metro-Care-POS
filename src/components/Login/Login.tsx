@@ -13,8 +13,10 @@ import { reportError } from '../../utils/errorBus';
 import { api } from '../../services/api';
 import { RegisterBusiness } from './RegisterBusiness';
 import { initTheme, toggleTheme, ThemeMode } from '../../utils/theme';
+import { useI18n } from '../../utils/i18n';
 
 export const Login: React.FC = () => {
+  const { lang, setLang, t } = useI18n();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -40,7 +42,7 @@ export const Login: React.FC = () => {
 
     const cleanUsername = username.trim();
     if (!cleanUsername || !password) {
-      setError('Please enter your mobile number and password.');
+      setError(t('enter_phone_password'));
       return;
     }
 
@@ -73,7 +75,7 @@ export const Login: React.FC = () => {
           <button
             onClick={handleToggleDarkMode}
             className="p-2 bg-white/10 hover:bg-white/20 rounded-lg transition-colors text-slate-200"
-            title={isDarkMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={isDarkMode === 'dark' ? t('light_mode') : t('dark_mode')}
           >
             {isDarkMode === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
           </button>
@@ -92,10 +94,18 @@ export const Login: React.FC = () => {
           <p className="text-slate-400">Point of Sale & Inventory</p>
         </div>
 
+        <div className="mb-4 bg-white/10 border border-white/20 rounded-xl p-3">
+          <p className="text-xs text-slate-200 mb-2 font-medium">{t('language')}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setLang('en')} className={`py-2 rounded-lg text-sm font-semibold ${lang === 'en' ? 'bg-emerald-500 text-white' : 'bg-white/10 text-slate-200'}`}>English</button>
+            <button type="button" onClick={() => setLang('lg')} className={`py-2 rounded-lg text-sm font-semibold ${lang === 'lg' ? 'bg-emerald-500 text-white' : 'bg-white/10 text-slate-200'}`}>Luganda</button>
+          </div>
+        </div>
+
         {/* Login Form */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl p-8">
           <h2 className="text-2xl font-semibold text-slate-800 dark:text-white mb-6 text-center">
-            Welcome Back
+            {t('welcome_back')}
           </h2>
 
           {error && (
@@ -108,7 +118,7 @@ export const Login: React.FC = () => {
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                Mobile number
+                {t('mobile_number')}
               </label>
               <input
                 type="text"
@@ -122,7 +132,7 @@ export const Login: React.FC = () => {
 
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                Password
+                {t('password')}
               </label>
               <div className="relative">
                 <input
@@ -130,7 +140,7 @@ export const Login: React.FC = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all text-slate-800 dark:text-white pr-12"
-                  placeholder="Enter your password"
+                  placeholder={t('enter_password')}
                   required
                 />
                 <button
@@ -151,10 +161,10 @@ export const Login: React.FC = () => {
               {isLoading ? (
                 <>
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Signing in...
+                  {t('signing_in')}
                 </>
               ) : (
-                'Sign In'
+                t('sign_in')
               )}
             </button>
           </form>
@@ -169,14 +179,14 @@ export const Login: React.FC = () => {
               className="inline-flex items-center gap-1.5 text-sm text-emerald-400 hover:text-emerald-300 transition-colors"
             >
               <HelpCircle size={16} />
-              Forgot your password?
+              {t('forgot_password')}
             </button>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Still stuck? Contact your administrator
+              
             </p>
             {canRegister && (
               <button type="button" onClick={() => setShowRegister(true)} className="mt-3 w-full py-2.5 border-2 border-emerald-500 text-emerald-600 dark:text-emerald-300 font-semibold rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/20">
-                New business? Start a free trial
+                {t('new_business_trial')}
               </button>
             )}
           </div>
@@ -189,7 +199,7 @@ export const Login: React.FC = () => {
           <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50" role="dialog" aria-modal="true">
             <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-sm p-6">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-lg font-semibold text-slate-800 dark:text-white">Forgot your password?</h3>
+                <h3 className="text-lg font-semibold text-slate-800 dark:text-white">{t('forgot_password')}</h3>
                 <button
                   onClick={() => setShowForgot(false)}
                   className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg"
