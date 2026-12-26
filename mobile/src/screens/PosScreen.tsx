@@ -146,16 +146,13 @@ export default function PosScreen() {
     return true;
   };
 
-  /** Mirrors web POS: measured/multi-unit products open the "How much?" sheet. */
+  /** POS safety: tapping a product always asks for confirmation before adding to cart
+   * (prevents accidental taps when product list and cart share the screen). The sheet
+   * also lets the cashier confirm quantity/unit before commit. */
   const tapProduct = (product: Product) => {
     const units = unitsOf(product);
-    const measured = MEASURED.includes((product.baseUnit || '').toLowerCase());
-    if (units.length > 1 || measured) {
-      setSheetProduct({ product, unit: units.find((u) => u.isDefault) || units[0] });
-      setSheetQty('1');
-    } else {
-      addToCart(product, units[0], 1);
-    }
+    setSheetProduct({ product, unit: units.find((u) => u.isDefault) || units[0] });
+    setSheetQty('1');
   };
 
   const handleBarcode = (code: string) => {
@@ -396,6 +393,7 @@ export default function PosScreen() {
           </>
         ) : null}
 
+        <Divider />
         <SectionTitle title={`Products (${results.length})`} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
           {results.length === 0 ? <Text style={{ color: colors.sub, padding: 12 }}>{t('no_products_found')}</Text> : null}
@@ -433,9 +431,12 @@ export default function PosScreen() {
           })}
         </View>
 
-        <SectionTitle title={`Cart (${fmtQty(totals.count)})`} action={
-          cart.length > 0 ? <Pressable onPress={() => setConfirmClear(true)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>Clear cart</Text></Pressable> : undefined
-        } />
+        <View style={{ height: 2, backgroundColor: colors.primary, marginTop: 14, borderRadius: 2, opacity: 0.6 }} />
+        <View style={{ backgroundColor: colors.primarySoft, borderRadius: 10, paddingHorizontal: 10, marginTop: 4 }}>
+          <SectionTitle title={`Cart (${fmtQty(totals.count)})`} action={
+            cart.length > 0 ? <Pressable onPress={() => setConfirmClear(true)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>Clear cart</Text></Pressable> : undefined
+          } />
+        </View>
         <InfoBanner tone="info" text={t('check_before_pay')} />
         {lastAdded ? <InfoBanner tone="success" icon="checkmark-circle" text={lastAdded} /> : null}
         {cart.length === 0 ? (
@@ -538,11 +539,16 @@ export default function PosScreen() {
         ) : null}
       </ScrollView>
 
-      {/* "How much?" unit & quantity sheet — mirrors web POS */}
-      <Sheet visible={!!sheetProduct} title={sheetProduct ? `How much? - ${sheetProduct.product.name}` : ''} onClose={() => setSheetProduct(null)}>
+      {/* Confirm before adding a tapped product to cart (prevents accidental taps). */}
+      <Sheet visible={!!sheetProduct} title={sheetProduct ? `${t('confirm_add_product')} ${sheetProduct.product.name}` : ''} onClose={() => setSheetProduct(null)}>
         {sheetProduct ? (
           <>
-            <InfoBanner tone="info" text={`Available: ${fmtQty(stockLeftFor(sheetProduct.product.id, undefined, sheetProduct.unit.factor))} ${sheetProduct.unit.label}. Choose the selling unit and exact quantity.`} />
+            <InfoBanner tone="info" text={t('confirm_add_hint')} />
+            <Card style={{ marginBottom: 12 }}>
+              <Text style={{ fontWeight: '800', fontSize: 15, color: colors.text }}>{sheetProduct.product.name}</Text>
+              <SummaryRow label="Available" value={`${fmtQty(stockLeftFor(sheetProduct.product.id, undefined, sheetProduct.unit.factor))} ${sheetProduct.unit.label}`} />
+              <SummaryRow label="Price per unit" value={formatCurrency(catalogUnitPrice(sheetProduct.product, sheetProduct.unit), s)} />
+            </Card>
             <Text style={{ color: colors.sub, fontSize: 13, fontWeight: '700', marginBottom: 8 }}>Selling unit</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 12 }}>
               {unitsOf(sheetProduct.product).map((u) => {
@@ -564,16 +570,16 @@ export default function PosScreen() {
               placeholder="e.g. 1.5"
             />
             <Card>
-              <SummaryRow label="Price per unit" value={formatCurrency(catalogUnitPrice(sheetProduct.product, sheetProduct.unit), s)} />
               <SummaryRow label="Line total" value={formatCurrency(calcLine(sheetProduct.product, sheetProduct.unit, Number(sheetQty) || 0, 0).total, s)} valueColor={colors.primaryDark} />
             </Card>
             <Button
-              label={`Add ${fmtQty(Number(sheetQty) || 0)} ${sheetProduct.unit.label} to cart`}
+              label={`${t('add_to_cart')}: ${fmtQty(Number(sheetQty) || 0)} ${sheetProduct.unit.label}`}
               icon="add-circle-outline"
               onPress={() => {
                 if (addToCart(sheetProduct.product, sheetProduct.unit, Number(sheetQty))) setSheetProduct(null);
               }}
             />
+            <Button label={t('cancel')} variant="outline" onPress={() => setSheetProduct(null)} style={{ marginTop: 8 }} />
           </>
         ) : null}
       </Sheet>
