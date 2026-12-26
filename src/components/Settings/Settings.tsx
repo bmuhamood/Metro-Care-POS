@@ -14,7 +14,7 @@ export const Settings: React.FC = () => {
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -32,9 +32,11 @@ export const Settings: React.FC = () => {
       return;
     }
 
-    updateSettings({ ...formData, businessName });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    const ok = await updateSettings({ ...formData, businessName });
+    if (ok) {
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    }
   };
 
   const handleResetData = () => {
@@ -148,9 +150,11 @@ export const Settings: React.FC = () => {
                       const url = await uploadProductImage(file, 'logo', 'logos', formData.logoUrl);
                       const updated = { ...formData, logoUrl: url };
                       setFormData(updated);
-                      updateSettings(updated);
-                      setSaved(true);
-                      setTimeout(() => setSaved(false), 2000);
+                      const ok = await updateSettings(updated);
+                      if (ok) {
+                        setSaved(true);
+                        setTimeout(() => setSaved(false), 2000);
+                      }
                     } catch (err) {
                       reportError(err, 'Logo upload');
                     }

@@ -93,8 +93,10 @@ export function publicIdFromCloudinaryUrl(url: string, tenantId?: string | null)
 
 async function getAccessToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
-  if (!data.session?.access_token) throw new Error('Your sign-in has expired. Please sign in again.');
-  return data.session.access_token;
+  if (data.session?.access_token) return data.session.access_token;
+  const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
+  if (refreshed.session?.access_token) return refreshed.session.access_token;
+  throw new Error('Your sign-in has expired. Please sign in again.');
 }
 
 async function signedRequest<T>(path: string, payload: Record<string, unknown>): Promise<T> {

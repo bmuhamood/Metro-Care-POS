@@ -54,10 +54,18 @@ type PendingOp = {
   value?: unknown;
 };
 
-const runOps = async (ops: PendingOp[]) => {
+/** Returns a live session, attempting one token refresh if the local session expired mid-use. */
+export const ensureSession = async () => {
   guardConfigured();
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session) throw new Error('Your sign-in has expired. Please sign in again.');
+  if (session) return session;
+  const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
+  if (refreshed.session) return refreshed.session;
+  throw new Error('Your sign-in has expired. Please sign in again.');
+};
+
+const runOps = async (ops: PendingOp[]) => {
+  await ensureSession();
   for (const op of ops) {
     if (op.mode === 'delete') {
       const { error } = await supabase.from(op.table).delete().eq(op.column!, op.value);
@@ -560,9 +568,7 @@ export const api = {
 
   // ---------- Secure operations (single database transaction each; the server re-checks everything) ----------
   async rpc<T = any>(fn: string, args: Record<string, unknown>): Promise<T> {
-    guardConfigured();
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) throw new Error('Your sign-in has expired. Please sign in again.');
+    await ensureSession();
     const { data, error } = await supabase.rpc(fn, args);
     if (error) throw new Error(friendlyDbError(error.message));
     return data as T;

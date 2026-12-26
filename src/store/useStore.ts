@@ -176,7 +176,7 @@ interface POSState {
   addAuditLog: (log: AuditLog) => void;
 
   // Settings
-  updateSettings: (settings: Partial<SystemSettings>) => void;
+  updateSettings: (settings: Partial<SystemSettings>) => Promise<boolean>;
 
   // Expense Management
   addExpense: (expense: Expense) => void;
@@ -968,11 +968,19 @@ export const useStore = create<POSState>()((set, get) => ({
   },
 
   // Settings
-  updateSettings: (newSettings) => {
-    const merged: SystemSettings = { ...get().settings, ...newSettings };
+  updateSettings: async (newSettings) => {
+    const previous = get().settings;
+    const merged: SystemSettings = { ...previous, ...newSettings };
     set({ settings: merged });
-    notifySuccess('Settings saved.', 'Settings');
-    void api.saveSettings(merged).catch((err) => reportError(err, 'Save settings'));
+    try {
+      await api.saveSettings(merged);
+      notifySuccess('Settings saved.', 'Settings');
+      return true;
+    } catch (err) {
+      set({ settings: previous });
+      reportError(err, 'Save settings');
+      return false;
+    }
   },
 
   // Expense Management

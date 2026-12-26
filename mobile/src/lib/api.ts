@@ -155,7 +155,10 @@ const withTenant = <T extends object>(row: T): T => {
 };
 const assertSession = async () => {
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session) throw new Error('Your sign-in has expired. Please sign in again.');
+  if (session) return;
+  const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
+  if (refreshed.session) return;
+  throw new Error('Your sign-in has expired. Please sign in again.');
 };
 /** All RPCs run as an authenticated user; an expired session would otherwise fail as anonymous. */
 const rpcCall = async (fn: string, args: Record<string, unknown>) => {

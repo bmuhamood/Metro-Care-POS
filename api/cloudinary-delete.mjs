@@ -42,6 +42,7 @@ export default async function handler(req, res) {
 
     const userRes = await fetch(`${supabaseUrl.replace(/\/+$/, '')}/auth/v1/user`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
     });
     if (!userRes.ok) return jsonResponse(401, { error: 'Your session has expired. Please sign in again.' });
     const user = await userRes.json();
@@ -49,7 +50,7 @@ export default async function handler(req, res) {
 
     const memRes = await fetch(
       `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/business_memberships?select=role,permissions,is_active&business_id=eq.${encodeURIComponent(tenantId)}&user_id=eq.${encodeURIComponent(user.id)}&is_active=eq.true&limit=1`,
-      { headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+      { headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) },
     );
     if (!memRes.ok) return jsonResponse(403, { error: 'You do not have permission to manage images for this business.' });
     const memberships = await memRes.json();
@@ -74,6 +75,9 @@ export default async function handler(req, res) {
     return jsonResponse(200, { ok: true });
   } catch (e) {
     console.warn('[cloudinary-delete]', e?.message || e);
+    if (/timeout|aborted/i.test(String(e?.message || ''))) {
+      return jsonResponse(504, { error: 'Image server took too long to verify your account. Please try again.' });
+    }
     return jsonResponse(400, { error: 'Could not delete the existing image.' });
   }
 }

@@ -12,6 +12,7 @@ import {
 } from './_lib/cloudinarySign.mjs';
 
 const ALLOWED_CATEGORIES = new Set(['products', 'logos', 'media']);
+const FETCH_TIMEOUT_MS = 8000;
 
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
@@ -62,6 +63,7 @@ export default async function handler(req, res) {
     // RLS is evaluated as the authenticated user; no service-role key is used.
     const userRes = await fetch(`${supabaseUrl.replace(/\/+$/, '')}/auth/v1/user`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!userRes.ok) return jsonResponse(401, { error: 'Your session has expired. Please sign in again.' });
     const user = await userRes.json();
@@ -69,7 +71,7 @@ export default async function handler(req, res) {
 
     const memRes = await fetch(
       `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/business_memberships?select=role,permissions,is_active&business_id=eq.${encodeURIComponent(tenantId)}&user_id=eq.${encodeURIComponent(user.id)}&is_active=eq.true&limit=1`,
-      { headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+      { headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
     );
     if (!memRes.ok) return jsonResponse(403, { error: 'You do not have permission to upload images for this business.' });
     const memberships = await memRes.json();
@@ -79,7 +81,7 @@ export default async function handler(req, res) {
 
     const bizRes = await fetch(
       `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/businesses?select=id&id=eq.${encodeURIComponent(tenantId)}&is_active=eq.true&limit=1`,
-      { headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+      { headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
     );
     if (bizRes.ok) {
       const biz = await bizRes.json();
@@ -101,6 +103,9 @@ export default async function handler(req, res) {
     const message = String(e?.message || '');
     if (message.includes('Invalid media') || message === 'Unexpected token' || message.startsWith('Unexpected token')) {
       return jsonResponse(400, { error: 'Invalid upload request.' });
+    }
+    if (/timeout|aborted/i.test(message)) {
+      return jsonResponse(504, { error: 'Image server took too long to verify your account. Please try again.' });
     }
     return jsonResponse(500, { error: 'Could not prepare the image upload. Please try again.' });
   }
