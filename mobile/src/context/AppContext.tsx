@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, uid, emptySettings, AppData, User, Branch, Product, Category, Supplier, Sale, SaleItem, BranchStock, StockMovement, StockRequest, StockRequestItem, StockAddition, StockTransfer, TransferItem, Customer, CreditSale, Notification, AuditLog, Expense, Capital, AccountBalance, Settings } from '../lib/api';
 import { todayISO } from '../lib/format';
 import { normalizeMessage } from '../lib/errorBus';
+import { publishFlash } from '../lib/flashStore';
 import { setTheme, getThemeMode, ThemeMode } from '../theme';
 
 const SESSION_KEY = 'mcpos-session-legacy';
@@ -66,7 +67,7 @@ interface Ctx {
   refreshSubscription: () => Promise<void>;
   submitPayment: (input: { planId: string; months: number; method: string; reference: string; amount?: number }) => Promise<void>;
   // entity actions
-  saveProduct: (p: Product, image?: { uri: string; name: string }) => Promise<void>;
+  saveProduct: (p: Product, image?: { uri: string; name: string; mimeType?: string }) => Promise<string | null>;
   saveCategory: (c: Category) => Promise<void>;
   saveSupplier: (s: Supplier) => Promise<void>;
   saveCustomer: (c: Customer) => Promise<void>;
@@ -124,9 +125,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setData(d);
   }, []);
 
-  const clearFlash = useCallback(() => setFlash(null), []);
-  const notify = useCallback((text: string) => setFlash({ type: 'success', text }), []);
-  const toast = useCallback((text: string, type: 'success' | 'error' | 'warning' = 'warning') => setFlash({ type, text }), []);
+  const clearFlash = useCallback(() => { publishFlash(null); setFlash(null); }, []);
+  const notify = useCallback((text: string) => { const f = { type: 'success' as const, text }; publishFlash(f); setFlash(f); }, []);
+  const toast = useCallback((text: string, type: 'success' | 'error' | 'warning' = 'warning') => { const f = { type, text }; publishFlash(f); setFlash(f); }, []);
   const catchErr = useCallback((e: unknown, msg: string) => {
     const raw = (() => {
       if (e instanceof Error) return e.message;
@@ -138,7 +139,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return String(e || '');
     })();
     if (/fetch|network|internet|connection|timeout|offline|unreachable|failed to fetch|network request failed/i.test(raw)) setOffline(true);
-    setFlash({ type: 'error', text: normalizeMessage(e, msg) });
+    const f = { type: 'error' as const, text: normalizeMessage(e, msg) };
+    publishFlash(f);
+    setFlash(f);
   }, []);
 
   const push = useCallback(<K extends keyof AppData>(key: K, value: AppData[K]) => {
@@ -159,14 +162,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       createdAt: todayISO(),
     };
     add('auditLogs', log);
-    api.saveAudit(log).catch((e) => catchErr(e, 'Failed to save audit log'));
-  }, [add, catchErr]);
+    // Background bookkeeping must never pop an error after the user's real save already succeeded.
+    api.saveAudit(log).catch((e) => console.warn('[Metro Care POS] Audit log not synced:', e?.message || e));
+  }, [add]);
 
   const saveNotification = useCallback((type: string, title: string, message: string, branchId?: string) => {
     const n: Notification = { id: uid('ntf'), type, title, message, branchId, isRead: false, createdAt: todayISO() };
     add('notifications', n);
-    api.saveNotification(n).catch((e) => catchErr(e, 'Failed to save notification'));
-  }, [add, catchErr]);
+    api.saveNotification(n).catch((e) => console.warn('[Metro Care POS] Notification not synced:', e?.message || e));
+  }, [add]);
 
   const daysUntil = (iso?: string | null) => iso ? Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000) : null;
 
@@ -188,13 +192,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         warning = `Your subscription ends in ${Math.max(0, left)} day(s). Please pay now; a 7-day grace allowance applies after expiry.`;
       }
       setSubscriptionWarning(warning);
-      if (warning && !dataRef.current.notifications.some((n) => n.type === 'subscription' && n.message === warning)) {
-        saveNotification('subscription', blocked ? 'Subscription paused' : 'Subscription payment reminder', warning);
-      }
     } catch {
       // Offline: keep last known subscription status.
     }
-  }, [saveNotification]);
+  }, []);
 
   const submitPayment = useCallback(async (input: { planId: string; months: number; method: string; reference: string; amount?: number }) => {
     await api.submitSubscriptionPayment(input);
@@ -283,42 +284,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // ---------- ENTITY ACTIONS ----------
-  const saveProduct = useCallback(async (p: Product, image?: { uri: string; name: string; mimeType?: string }) => {
+  // Commit to the server FIRST and update local lists only after it succeeds,
+  // so a failed save never looks like it was saved and then disappears on refresh.
+  const saveProduct = useCallback(async (p: Product, image?: { uri: string; name: string; mimeType?: string }): Promise<string | null> => {
     requireWritable();
     let imageUrl = p.imageUrl;
-    if (image) imageUrl = await api.uploadImage(image.uri, image.name, p.id, image.mimeType, p.imageUrl);
+    let photoWarning: string | null = null;
+    if (image) {
+      try {
+        imageUrl = await api.uploadImage(image.uri, image.name, p.id, image.mimeType, p.imageUrl);
+      } catch (e) {
+        // Never lose the whole product entry because photo hosting failed (e.g. weak network / 504).
+        // Product details are saved first; user can retry the photo on the still-open edit form.
+        const msg = e instanceof Error ? e.message : String(e);
+        photoWarning = `Product saved, but the photo could not be uploaded: ${msg}\nYour product is already saved. Tap Save again to retry the photo, or close this form and add the photo later.`;
+        imageUrl = p.imageUrl;
+      }
+    }
     const final: Product = { ...p, imageUrl };
+    await api.saveProduct(final);
     const list = dataRef.current.products.filter((x) => x.id !== p.id);
     push('products', [...list, final]);
-    await api.saveProduct(final);
     saveAudit('create/update', 'products', `Saved product "${p.name}"`);
+    return photoWarning;
   }, [push, saveAudit, requireWritable]);
 
   const saveCategory = useCallback(async (c: Category) => {
+    await api.saveCategory(c);
     const list = dataRef.current.categories.filter((x) => x.id !== c.id);
     push('categories', [...list, c]);
-    await api.saveCategory(c);
     saveAudit('create/update', 'categories', `Saved category "${c.name}"`);
   }, [push, saveAudit]);
 
   const saveSupplier = useCallback(async (s: Supplier) => {
+    await api.saveSupplier(s);
     const list = dataRef.current.suppliers.filter((x) => x.id !== s.id);
     push('suppliers', [...list, s]);
-    await api.saveSupplier(s);
     saveAudit('create/update', 'suppliers', `Saved supplier "${s.name}"`);
   }, [push, saveAudit]);
 
   const saveCustomer = useCallback(async (c: Customer) => {
+    await api.saveCustomer(c);
     const list = dataRef.current.customers.filter((x) => x.id !== c.id);
     push('customers', [...list, c]);
-    await api.saveCustomer(c);
     saveAudit('create/update', 'customers', `Saved customer "${c.name}"`);
   }, [push, saveAudit]);
 
   const saveUser = useCallback(async (u: User, password?: string) => {
+    await api.saveUser(u, password);
     const list = dataRef.current.users.filter((x) => x.id !== u.id);
     push('users', [...list, u]);
-    await api.saveUser(u, password);
     saveAudit('create/update', 'users', `Saved user "${u.username}"`);
     if (u.id === userRef.current?.id) {
       const next = { ...userRef.current, ...u };
@@ -328,8 +343,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [push, saveAudit]);
 
   const saveSettings = useCallback(async (s: Settings) => {
-    push('settings', s);
     await api.saveSettings(s);
+    push('settings', s);
     saveAudit('update', 'settings', 'Updated business settings');
   }, [push, saveAudit]);
 

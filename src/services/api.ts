@@ -222,8 +222,21 @@ export const normalizeUnits = (raw: any): { id: string; label: string; factorToB
   return out;
 };
 
-const productToDb = (p: Product) => ({ base_unit: p.baseUnit || 'piece', selling_units: normalizeUnits(p.sellingUnits), purchase_units: normalizeUnits(p.purchaseUnits), id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category_id: p.categoryId, supplier_id: p.supplierId || null, description: p.description, selling_price: p.sellingPrice, vat_percent: p.vatPercent, minimum_stock: p.minimumStock, expiry_date: p.expiryDate || null, image_url: p.imageUrl || null, is_active: p.isActive, created_at: p.createdAt });
-const productFromDb = (p: any): Product => ({ id: String(p.id), name: p.name, sku: p.sku, barcode: p.barcode || '', categoryId: String(p.category_id), supplierId: p.supplier_id ? String(p.supplier_id) : '', description: p.description || '', buyingPrice: 0, sellingPrice: Number(p.selling_price), vatPercent: Number(p.vat_percent || 0), minimumStock: snapQty(p.minimum_stock), expiryDate: p.expiry_date || undefined, imageUrl: p.image_url || undefined, isActive: p.is_active, createdAt: p.created_at, baseUnit: p.base_unit || 'piece', sellingUnits: normalizeUnits(p.selling_units), purchaseUnits: normalizeUnits(p.purchase_units) });
+const cleanFk = (v: unknown): string | null => {
+  const t = String(v ?? '').trim();
+  return t && t !== 'null' && t !== 'undefined' ? t : null;
+};
+// Costs live in RLS-protected product_costs (merged via get_cost_data for costs.view roles).
+// Never write products.buying_price: cutover keeps it 0 so cashiers cannot read costs from products.
+const productToDb = (p: Product) => ({
+  base_unit: p.baseUnit || 'piece', selling_units: normalizeUnits(p.sellingUnits), purchase_units: normalizeUnits(p.purchaseUnits),
+  id: p.id, name: String(p.name || '').trim(), sku: String(p.sku || '').trim(),
+  barcode: cleanFk(p.barcode), category_id: cleanFk(p.categoryId), supplier_id: cleanFk(p.supplierId),
+  description: p.description || '', selling_price: Number(p.sellingPrice || 0), vat_percent: Number(p.vatPercent || 0),
+  minimum_stock: snapQty(p.minimumStock), expiry_date: p.expiryDate || null, image_url: p.imageUrl || null,
+  is_active: p.isActive !== false, created_at: p.createdAt || new Date().toISOString(),
+});
+const productFromDb = (p: any): Product => ({ id: String(p.id), name: p.name, sku: p.sku, barcode: p.barcode ? String(p.barcode) : '', categoryId: cleanFk(p.category_id) || '', supplierId: cleanFk(p.supplier_id) || '', description: p.description || '', buyingPrice: 0, sellingPrice: Number(p.selling_price), vatPercent: Number(p.vat_percent || 0), minimumStock: snapQty(p.minimum_stock), expiryDate: p.expiry_date || undefined, imageUrl: p.image_url || undefined, isActive: p.is_active, createdAt: p.created_at, baseUnit: p.base_unit || 'piece', sellingUnits: normalizeUnits(p.selling_units), purchaseUnits: normalizeUnits(p.purchase_units) });
 
 const stockFromDb = (s: any): BranchStock => ({ id: String(s.id), productId: String(s.product_id), branchId: String(s.branch_id), quantity: snapQty(s.quantity), lastUpdated: s.last_updated, sellingPrice: s.selling_price != null ? Number(s.selling_price) : undefined, buyingPrice: undefined });
 
@@ -525,7 +538,7 @@ export const api = {
   },
   async saveProduct(product: Product) {
     await runOps([{ id: opId(), mode: 'upsert', table: 'products', row: productToDb(product) }]);
-    if (costAccess) await api.saveProductCost(product.id, product.buyingPrice);
+    if (costAccess) await api.saveProductCost(product.id, Number(product.buyingPrice || 0));
   },
 
   /**

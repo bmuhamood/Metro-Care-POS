@@ -1,22 +1,22 @@
 ﻿import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppProvider, useApp } from './src/context/AppContext';
 import ErrorBoundary from './src/components/ErrorBoundary';
 import AppNavigator from './src/navigation/AppNavigator';
 import SubscriptionPaymentForm from './src/components/SubscriptionPaymentForm';
 import CameraScannerModal from './src/components/CameraScannerModal';
+import FlashToast from './src/components/FlashToast';
+import { navigationRef } from './src/navigation/navigationRef';
 import { registerBatchScanner, registerScannerFallback } from './src/lib/barcodeScanner';
 import { View, Text, ActivityIndicator, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from './src/theme';
 import { LanguageProvider, useT } from './src/lib/i18n';
 
-const FLASH_STYLE = {
-  success: { bg: '#0f766e', icon: 'checkmark-circle' as const },
-  warning: { bg: colors.warning, icon: 'alert-circle' as const },
-  error: { bg: colors.danger, icon: 'alert-circle' as const },
-};
+const SUB_DISMISS_KEY = 'mcpos-sub-warning-dismissed';
+const todayKey = () => new Date().toISOString().slice(0, 10);
 
 function SubscriptionGate() {
   const { refreshSubscription, logout } = useApp();
@@ -49,10 +49,29 @@ function SubscriptionGate() {
 }
 
 function Root() {
-  const { loading, flash, clearFlash, offline, subscriptionWarning, subscriptionBlocked, catchErr } = useApp();
+  const { loading, offline, subscriptionWarning, subscriptionBlocked, catchErr } = useApp();
   const insets = useSafeAreaInsets();
   const [scannerResolve, setScannerResolve] = useState<((code: string | null) => void) | null>(null);
   const [batchScan, setBatchScan] = useState<{ onCode: (code: string) => void; onClose: () => void } | null>(null);
+  const [dismissedTag, setDismissedTag] = useState<string | null>(null);
+
+  const warningTag = subscriptionWarning ? `${todayKey()}|${subscriptionWarning}` : null;
+  useEffect(() => {
+    AsyncStorage.getItem(SUB_DISMISS_KEY).then((v) => { if (v) setDismissedTag(v); }).catch(() => {});
+  }, []);
+
+  const showSubBanner = !!subscriptionWarning && dismissedTag !== warningTag;
+  const dismissSubWarning = () => {
+    if (!warningTag) return;
+    setDismissedTag(warningTag);
+    AsyncStorage.setItem(SUB_DISMISS_KEY, warningTag).catch(() => {});
+  };
+  const openSubscription = () => {
+    if (navigationRef.isReady()) {
+      navigationRef.navigate('Subscription');
+      dismissSubWarning();
+    }
+  };
 
   useEffect(() => {
     registerScannerFallback(() => new Promise<string | null>((resolve) => setScannerResolve(() => resolve)));
@@ -67,12 +86,6 @@ function Root() {
     scannerResolve?.(code);
     setScannerResolve(null);
   };
-
-  useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(clearFlash, flash.type === 'error' ? 6000 : 3500);
-    return () => clearTimeout(t);
-  }, [flash, clearFlash]);
 
   useEffect(() => {
     const g: any = globalThis as any;
@@ -107,9 +120,32 @@ function Root() {
   if (subscriptionBlocked) return <SubscriptionGate />;
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <StatusBar style="light" />
-      <AppNavigator />
+      {showSubBanner && subscriptionWarning ? (
+        // In normal layout flow at the TOP of the screen: never covers bottom tabs,
+        // phone navigation buttons, or Save buttons.
+        <View style={{ backgroundColor: colors.primary, paddingTop: insets.top || 24 }}>
+          <View
+            style={{
+              backgroundColor: colors.warningSoft, borderBottomColor: colors.warning, borderBottomWidth: 1,
+              paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center',
+            }}
+          >
+            <Ionicons name="alert-circle" size={18} color={colors.warning} style={{ marginRight: 8 }} />
+            <Pressable onPress={openSubscription} style={{ flex: 1 }} hitSlop={4}>
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 12, lineHeight: 17 }}>{subscriptionWarning}</Text>
+              <Text style={{ color: colors.sub, fontWeight: '700', fontSize: 11, marginTop: 2 }}>Tap to open Subscription</Text>
+            </Pressable>
+            <Pressable onPress={dismissSubWarning} hitSlop={12} accessibilityLabel="Close subscription warning" style={{ padding: 6, marginLeft: 6 }}>
+              <Ionicons name="close" size={20} color={colors.text} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+      <View style={{ flex: 1 }}>
+        <AppNavigator />
+      </View>
       <CameraScannerModal
         visible={!!scannerResolve}
         onScan={(code) => finishFallbackScan(code)}
@@ -121,27 +157,11 @@ function Root() {
         onScan={(code) => batchScan?.onCode(code)}
         onClose={() => { batchScan?.onClose(); setBatchScan(null); }}
       />
-      {subscriptionWarning ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute', bottom: (insets.bottom || 10) + 8, left: 14, right: 14, zIndex: 290,
-            backgroundColor: colors.warningSoft, borderColor: colors.warning, borderWidth: 1,
-            borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center',
-            elevation: 6,
-          }}
-        >
-          <Ionicons name="alert-circle" size={18} color={colors.warning} style={{ marginRight: 8 }} />
-          <Text style={{ flex: 1, color: colors.warning, fontWeight: '700', fontSize: 12 }}>
-            {subscriptionWarning} Open Menu → Subscription to pay.
-          </Text>
-        </View>
-      ) : null}
       {offline ? (
         <View
           pointerEvents="none"
           style={{
-            position: 'absolute', top: (insets.top || 10) + 6, alignSelf: 'center', zIndex: 300,
+            position: 'absolute', top: showSubBanner ? (insets.top || 24) + 66 : (insets.top || 10) + 6, alignSelf: 'center', zIndex: 300,
             backgroundColor: colors.warningSoft, borderColor: colors.warning, borderWidth: 1,
             paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, flexDirection: 'row', alignItems: 'center',
           }}
@@ -150,22 +170,7 @@ function Root() {
           <Text style={{ color: colors.warning, fontWeight: '700', fontSize: 12 }}>{t('offline_reconnecting')}</Text>
         </View>
       ) : null}
-      {flash ? (
-        <Pressable
-          onPress={clearFlash}
-          style={{
-            position: 'absolute', top: (insets.top || 10) + 10, left: 14, right: 14, zIndex: 400,
-            backgroundColor: FLASH_STYLE[flash.type].bg,
-            borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14,
-            flexDirection: 'row', alignItems: 'center',
-            elevation: 8, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 2 },
-          }}
-        >
-          <Ionicons name={FLASH_STYLE[flash.type].icon} size={20} color="#fff" style={{ marginRight: 8 }} />
-          <Text style={{ color: '#fff', flex: 1, fontWeight: '600', fontSize: 14 }}>{flash.text}</Text>
-          <Ionicons name="close" size={20} color="#fff" onPress={clearFlash} />
-        </Pressable>
-      ) : null}
+      <FlashToast />
     </View>
   );
 }

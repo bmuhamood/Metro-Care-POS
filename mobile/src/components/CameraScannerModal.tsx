@@ -15,6 +15,8 @@ const DARK_LUX = 50;
 const BRIGHT_LUX = 140;
 // null = automatic; true/false = cashier manually chose for this app session.
 let manualTorchPref: boolean | null = null;
+export function getManualTorchPref(): boolean | null { return manualTorchPref; }
+export function setManualTorchPref(v: boolean | null): void { manualTorchPref = v; }
 
 export default function CameraScannerModal({ visible, onScan, onClose, continuous = false }: {
   visible: boolean;

@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { navigationRef } from './navigationRef';
 import { colors } from '../theme';
 import { useApp } from '../context/AppContext';
 import { Empty, Screen } from '../ui';
@@ -117,7 +118,7 @@ function Tabs() {
 export default function AppNavigator() {
   const { user } = useApp();
   return (
-    <NavigationContainer>
+    <NavigationContainer ref={navigationRef}>
       <Stack.Navigator
         screenOptions={{
           headerStyle: { backgroundColor: colors.primary },

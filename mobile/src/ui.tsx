@@ -6,6 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, usePalette } from './theme';
+import FlashToast from './components/FlashToast';
 
 export function useThemeStyles() {
   usePalette();
@@ -139,6 +140,7 @@ export function ConfirmModal({ visible, title, message, confirmLabel = 'Confirm'
             </View>
           </Row>
         </View>
+        <FlashToast topOffset={24} />
       </View>
     </Modal>
   );
@@ -303,6 +305,7 @@ export function Sheet({ visible, title, children, onClose }: {
             {children}
           </ScrollView>
         </View>
+        <FlashToast topOffset={12} />
       </KeyboardAvoidingView>
     </Modal>
   );

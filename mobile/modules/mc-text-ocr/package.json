@@ -1,0 +1,7 @@
+{
+  "name": "mc-text-ocr",
+  "version": "1.0.0",
+  "description": "Bundled offline ML Kit text recognition for reading product names from labels",
+  "main": "index.ts",
+  "private": true
+}

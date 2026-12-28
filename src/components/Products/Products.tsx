@@ -13,6 +13,7 @@ import {
   Camera,
   Printer,
   FileSpreadsheet,
+  ScanText,
 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, snapQty } from '../../data/seedData';
@@ -22,7 +23,6 @@ import { generateInternalCode } from '../../utils/barcode';
 import { printBarcodeLabels } from '../../utils/printBarcodeLabels';
 import { api, uploadProductImage, deleteCloudinaryImage, canSeeCosts } from '../../services/api';
 import { generateUniqueSku } from '../../utils/sku';
-import { lookupProductName } from '../../utils/barcodeLookup';
 import { notifySuccess, reportError } from '../../utils/errorBus';
 import { SearchBox, ViewToggle, ViewMode } from '../ui/Toolbar';
 import { ProductThumb } from '../ui/ProductThumb';
@@ -30,6 +30,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { ProductDetails } from './ProductDetails';
 import { ProductBulkImport } from './ProductBulkImport';
 import { ProductCameraCapture } from './ProductCameraCapture';
+import ProductNameOcrModal from './ProductNameOcrModal';
 import { can } from '../../utils/permissions';
 
 interface QuickScanRow {
@@ -79,6 +80,12 @@ export const Products: React.FC = () => {
   const [quickRows, setQuickRows] = useState<QuickScanRow[]>([]);
   const [quickFound, setQuickFound] = useState<Product | null>(null);
   const [quickSaving, setQuickSaving] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [quickBanner, setQuickBanner] = useState('');
+  const [quickRowErrors, setQuickRowErrors] = useState<Record<string, string>>({});
+  const [quickScanRowId, setQuickScanRowId] = useState<string | null>(null);
+  const [ocrTarget, setOcrTarget] = useState<'form' | string | null>(null);
+  const [draftProductId, setDraftProductId] = useState('');
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -176,6 +183,7 @@ export const Products: React.FC = () => {
   const openModal = (product?: Product) => {
     setFormError('');
     setQuickFound(null);
+    setDraftProductId(product ? product.id : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
     if (product) {
       setEditingProduct(product);
       const prices: Record<string, { selling: string; buying: string }> = {};
@@ -191,8 +199,8 @@ export const Products: React.FC = () => {
         name: product.name,
         sku: product.sku,
         barcode: product.barcode,
-        categoryId: product.categoryId,
-        supplierId: product.supplierId,
+        categoryId: product.categoryId || '',
+        supplierId: product.supplierId || '',
         description: product.description,
         buyingPrice: product.buyingPrice,
         sellingPrice: product.sellingPrice,
@@ -217,8 +225,8 @@ export const Products: React.FC = () => {
         name: '',
         sku: resolveFreeSku(),
         barcode: resolveFreeBarcode(),
-        categoryId: categories[0]?.id || '',
-        supplierId: suppliers[0]?.id || '',
+        categoryId: '',
+        supplierId: '',
         description: '',
         buyingPrice: 0,
         sellingPrice: 0,
@@ -241,8 +249,15 @@ export const Products: React.FC = () => {
   /** Internal Code 128 barcode for a product that doesn't have a real manufacturer one. */
   const resolveFreeBarcode = () => generateInternalCode(products.map((p) => p.barcode));
 
-  const upQuickRow = (id: string, patch: Partial<QuickScanRow>) =>
+  const upQuickRow = (id: string, patch: Partial<QuickScanRow>) => {
+    setQuickRowErrors((errs) => {
+      if (!errs[id]) return errs;
+      const next = { ...errs };
+      delete next[id];
+      return next;
+    });
     setQuickRows((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
 
   const findProductByCode = (code: string): Product | undefined => {
     const key = code.toLowerCase();
@@ -273,41 +288,47 @@ export const Products: React.FC = () => {
         buyingPrice: last?.buyingPrice ?? '',
         sellingPrice: last?.sellingPrice ?? '',
         stockQty: '',
-        categoryId: last?.categoryId || categories[0]?.id || '',
+        categoryId: last?.categoryId || '',
       }];
-    });
-    // Optional online name fill (only if the row is still unnamed and internet is available).
-    void lookupProductName(code).then((info) => {
-      if (!info) return;
-      setQuickRows((rows) => rows.map((r) => (r.barcode === code && !r.name.trim() ? { ...r, name: info.name } : r)));
     });
   };
 
   const saveQuickRows = async () => {
     const ready = quickRows.filter((r) => r.name.trim());
+    setQuickBanner('');
     if (!ready.length) {
-      setFormError('Enter a product name for at least one scanned item.');
+      setQuickBanner('Enter a product name for at least one scanned item.');
       return;
     }
     setQuickSaving(true);
-    setFormError('');
     const seenSku = new Set(products.map((p) => p.sku.toLowerCase()));
-    const seenBarcode = new Set(products.map((p) => p.barcode.toLowerCase()));
+    const seenBarcode = new Set(products.map((p) => p.barcode.toLowerCase()).filter(Boolean));
     const seenName = new Set(products.map((p) => p.name.toLowerCase()));
+    const errs: Record<string, string> = {};
     const failed: string[] = [];
+    const warnings: string[] = [];
+    const succeededIds = new Set<string>();
     let ok = 0;
     const branchId = currentUser?.branchId || branches[0]?.id || '';
     for (const r of ready) {
       const name = r.name.trim();
       const sku = r.sku.trim() || generateUniqueSku(seenSku);
-      if (seenSku.has(sku.toLowerCase()) || seenBarcode.has(r.barcode.toLowerCase()) || seenName.has(name.toLowerCase())) {
-        failed.push(`${r.barcode}: duplicate name, SKU or barcode`);
+      const code = r.barcode.trim();
+      if (!code) {
+        errs[r.id] = 'Barcode is required for a scanned row.';
+        failed.push(`${sku}: missing barcode`);
         continue;
       }
+      if (seenSku.has(sku.toLowerCase()) || seenBarcode.has(code.toLowerCase()) || seenName.has(name.toLowerCase())) {
+        errs[r.id] = 'Duplicate name, SKU or barcode — change it or open the existing product.';
+        failed.push(`${code}: duplicate`);
+        continue;
+      }
+      let productSaved = false;
       try {
         const product: Product = {
           id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name, sku, barcode: r.barcode,
+          name, sku, barcode: code,
           categoryId: r.categoryId || '', supplierId: '',
           description: '',
           buyingPrice: Number(r.buyingPrice) || 0,
@@ -320,23 +341,35 @@ export const Products: React.FC = () => {
           sellingUnits: [], purchaseUnits: [],
         };
         await api.saveProduct(product);
+        productSaved = true;
+        succeededIds.add(r.id);
+        seenSku.add(sku.toLowerCase());
+        seenBarcode.add(code.toLowerCase());
+        seenName.add(name.toLowerCase());
+        ok++;
         const qty = snapQty(Number(r.stockQty)) || 0;
         if (qty > 0 && branchId) {
           await api.adjustStock({ branchId, productId: product.id, mode: 'opening', qty, reason: 'Initial stock from fast camera entry' });
         }
-        seenSku.add(sku.toLowerCase());
-        seenBarcode.add(r.barcode.toLowerCase());
-        seenName.add(name.toLowerCase());
-        ok++;
       } catch (err) {
-        failed.push(`${r.barcode}: ${err instanceof Error ? err.message : 'Save failed'}`);
+        const msg = err instanceof Error ? err.message : 'Save failed';
+        if (productSaved) {
+          warnings.push(`${name}: product was saved, but initial stock failed (${msg}). Open the product to add stock.`);
+        } else {
+          errs[r.id] = msg;
+          failed.push(`${code}: ${msg}`);
+        }
       }
     }
     await useStore.getState().refresh(['products', 'branch_stock', 'stock_movements']).catch(() => {});
-    setQuickRows((rows) => rows.filter((r) => !ready.some((done) => done.id === r.id)));
+    setQuickRows((rows) => rows.filter((r) => !succeededIds.has(r.id)));
+    setQuickRowErrors(errs);
     setQuickSaving(false);
-    if (ok > 0) notifySuccess(`Saved ${ok} product${ok === 1 ? '' : 's'}${failed.length ? ` (${failed.length} skipped)` : ''}.`, 'Fast scan entry');
-    if (failed.length) reportError(failed.slice(0, 3).join(' | '), 'Fast scan entry');
+    const parts: string[] = [];
+    if (failed.length) parts.push(`${failed.length} item(s) not saved — fix the highlighted rows and save again:\n${failed.slice(0, 6).join('\n')}`);
+    if (warnings.length) parts.push(warnings.slice(0, 6).join('\n'));
+    setQuickBanner(parts.join('\n\n'));
+    if (ok > 0) notifySuccess(`Saved ${ok} product${ok === 1 ? '' : 's'}.`, 'Fast scan entry');
   };
 
   const handleImageUpload = async (file: File) => {
@@ -358,8 +391,9 @@ export const Products: React.FC = () => {
     void deleteCloudinaryImage(previousUrl);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingProduct) return;
     setFormError('');
 
     const editingId = editingProduct?.id;
@@ -404,26 +438,19 @@ export const Products: React.FC = () => {
       expiryDate: formData.expiryDate || undefined,
     };
 
-    const productId = editingProduct?.id ?? `prod-${Date.now()}`;
-
-    if (editingProduct) {
-      updateProduct(editingProduct.id, cleanData);
-    } else {
-      if (!formData.initialBranchId) {
-        setFormError('Select the branch that will receive the initial stock.');
-        return;
-      }
-      const newProduct: Product = {
-        ...cleanData,
-        id: productId,
-        isActive: true,
-        createdAt: new Date().toISOString(),
-      };
-      addProduct(newProduct, {
-        branchId: formData.initialBranchId,
-        quantity: snapQty(Number(formData.initialStock)) || 0,
-      });
+    const initialQty = snapQty(Number(formData.initialStock)) || 0;
+    if (!editingProduct && initialQty > 0 && !formData.initialBranchId) {
+      setFormError('Select the branch that will receive the initial stock.');
+      return;
     }
+
+    const productId = editingProduct?.id ?? (draftProductId || `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const newProduct: Product = {
+      ...cleanData,
+      id: productId,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+    };
 
     const pricesToSave: Record<string, { sellingPrice?: number; buyingPrice?: number }> = {};
     for (const b of branches) {
@@ -432,14 +459,40 @@ export const Products: React.FC = () => {
       if (row.selling.trim() !== '' || row.buying.trim() !== '') {
         pricesToSave[b.id] = {
           sellingPrice: row.selling.trim() !== '' ? Number(row.selling) : undefined,
-          buyingPrice: row.buying.trim() !== '' ? Number(row.buying) : undefined,
+          buyingPrice: showCosts && row.buying.trim() !== '' ? Number(row.buying) : undefined,
         };
       }
     }
-    if (Object.keys(pricesToSave).length > 0) {
-      saveBranchPrices(editingProduct?.id ?? productId, pricesToSave);
+
+    setSavingProduct(true);
+    let productSaved = false;
+    try {
+      if (editingProduct) {
+        await updateProduct(editingProduct.id, cleanData);
+        productSaved = true;
+      } else {
+        await addProduct(newProduct, {
+          branchId: formData.initialBranchId || currentUser?.branchId || branches[0]?.id || '',
+          quantity: initialQty,
+        });
+        productSaved = true;
+      }
+      if (Object.keys(pricesToSave).length > 0) {
+        await saveBranchPrices(productId, pricesToSave);
+      }
+      setShowModal(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not save product. Please try again.';
+      setFormError(msg);
+      // If the product itself reached the server, switch to edit mode so retry updates it
+      // instead of inserting a second product with the same SKU/barcode.
+      if (!editingProduct && (productSaved || msg.startsWith('Product was saved'))) {
+        setEditingProduct(newProduct);
+        setFormData((prev) => ({ ...prev, initialStock: 0 }));
+      }
+    } finally {
+      setSavingProduct(false);
     }
-    setShowModal(false);
   };
 
   const renderGrid = () => (
@@ -589,7 +642,7 @@ export const Products: React.FC = () => {
             </button>
             {quickRows.length > 0 && (
               <button
-                onClick={() => setShowQuickTable(true)}
+                onClick={() => { setQuickBanner(''); setShowQuickTable(true); }}
                 className="flex items-center gap-2 px-4 py-2 bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 rounded-lg transition-colors font-semibold"
               >
                 <Camera size={18} />
@@ -913,15 +966,26 @@ export const Products: React.FC = () => {
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Product Name *
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.name}
-                    onChange={(e) =>
-                      setFormData({ ...formData, name: e.target.value })
-                    }
-                    className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={formData.name}
+                      placeholder="Type name or read it from the product label"
+                      onChange={(e) =>
+                        setFormData({ ...formData, name: e.target.value })
+                      }
+                      className="flex-1 min-w-0 px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setOcrTarget('form')}
+                      title="Read product name from label with camera (offline OCR)"
+                      className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5 text-sm font-semibold shrink-0"
+                    >
+                      <ScanText size={16} /> Read name
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -953,7 +1017,7 @@ export const Products: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={() => setShowBarcodeScanner(true)}
+                      onClick={() => { setQuickScanRowId(null); setShowBarcodeScanner(true); }}
                       title="Scan barcode with camera"
                       aria-label="Scan barcode with camera"
                       className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 text-sm font-semibold shrink-0"
@@ -964,17 +1028,17 @@ export const Products: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Category *
+                    Category
                   </label>
                   <select
-                    required
                     value={formData.categoryId}
                     onChange={(e) =>
                       setFormData({ ...formData, categoryId: e.target.value })
                     }
                     className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
                   >
-                    {categories.filter((c) => c.isActive).map((cat) => (
+                    <option value="">No category</option>
+                    {categories.filter((c) => c.isActive || c.id === formData.categoryId).map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.name}
                       </option>
@@ -983,17 +1047,17 @@ export const Products: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Supplier *
+                    Supplier
                   </label>
                   <select
-                    required
                     value={formData.supplierId}
                     onChange={(e) =>
                       setFormData({ ...formData, supplierId: e.target.value })
                     }
                     className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
                   >
-                    {suppliers.filter((s) => s.isActive).map((sup) => (
+                    <option value="">No supplier</option>
+                    {suppliers.filter((s) => s.isActive || s.id === formData.supplierId).map((sup) => (
                       <option key={sup.id} value={sup.id}>
                         {sup.name}
                       </option>
@@ -1075,7 +1139,7 @@ export const Products: React.FC = () => {
                               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                               <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{b.name}</span>
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className={`grid ${showCosts ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                               <div>
                                 <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
                                   Selling Price (UGX)
@@ -1094,6 +1158,7 @@ export const Products: React.FC = () => {
                                   className="w-full px-2 py-1.5 text-sm bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-md focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
                                 />
                               </div>
+                              {showCosts && (
                               <div>
                                 <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
                                   Buying Price (UGX)
@@ -1112,6 +1177,7 @@ export const Products: React.FC = () => {
                                   className="w-full px-2 py-1.5 text-sm bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-md focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
                                 />
                               </div>
+                              )}
                             </div>
                           </div>
                         );
@@ -1222,17 +1288,19 @@ export const Products: React.FC = () => {
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-700">
                 <button
                   type="button"
+                  disabled={savingProduct}
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
+                  className="px-4 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors flex items-center gap-2"
+                  disabled={savingProduct}
+                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg transition-colors flex items-center gap-2 disabled:opacity-60"
                 >
                   <Save size={18} />
-                  {editingProduct ? 'Update Product' : formData.initialStock > 0 ? 'Add Product & Stock' : 'Add Product'}
+                  {savingProduct ? 'Saving...' : editingProduct ? 'Update Product' : formData.initialStock > 0 ? 'Add Product & Stock' : 'Add Product'}
                 </button>
               </div>
             </form>
@@ -1256,7 +1324,7 @@ export const Products: React.FC = () => {
         confirmLabel="Deactivate"
         onCancel={() => setConfirmDeactivateId(null)}
         onConfirm={() => {
-          if (confirmDeactivateId) deactivateProduct(confirmDeactivateId);
+          if (confirmDeactivateId) void deactivateProduct(confirmDeactivateId).catch(() => {});
           setConfirmDeactivateId(null);
         }}
       />
@@ -1268,7 +1336,7 @@ export const Products: React.FC = () => {
         confirmLabel="Activate"
         onCancel={() => setConfirmActivateId(null)}
         onConfirm={() => {
-          if (confirmActivateId) activateProduct(confirmActivateId);
+          if (confirmActivateId) void activateProduct(confirmActivateId).catch(() => {});
           setConfirmActivateId(null);
         }}
       />
@@ -1278,7 +1346,23 @@ export const Products: React.FC = () => {
           <BarcodeScannerModal
             onDetected={(code) => {
               const value = code.trim();
-              const match = products.find((p) => p.barcode === value && p.id !== editingProduct?.id);
+              if (quickScanRowId) {
+                const targetId = quickScanRowId;
+                setQuickScanRowId(null);
+                const match = products.find((p) => p.barcode.toLowerCase() === value.toLowerCase());
+                const dupRow = quickRows.find((r) => r.id !== targetId && r.barcode.toLowerCase() === value.toLowerCase());
+                if (match) {
+                  setQuickFound(match);
+                  setQuickBanner(`Barcode "${value}" already belongs to ${match.name} (SKU ${match.sku}). Open it from the product list instead of creating a duplicate.`);
+                } else if (dupRow) {
+                  setQuickBanner(`Barcode "${value}" is already in another row of this fast-entry list.`);
+                } else {
+                  upQuickRow(targetId, { barcode: value });
+                }
+                setShowBarcodeScanner(false);
+                return;
+              }
+              const match = products.find((p) => p.barcode.toLowerCase() === value.toLowerCase() && p.id !== editingProduct?.id);
               if (match) {
                 // Manufacturer barcode belongs to an existing product: keep its SKU untouched.
                 setQuickFound(match);
@@ -1290,10 +1374,25 @@ export const Products: React.FC = () => {
               }
               setShowBarcodeScanner(false);
             }}
-            onClose={() => setShowBarcodeScanner(false)}
+            onClose={() => { setShowBarcodeScanner(false); setQuickScanRowId(null); }}
             knownIdentifiers={knownIdentifiers}
           />
         </Suspense>
+      )}
+
+      {ocrTarget !== null && (
+        <ProductNameOcrModal
+          currentName={ocrTarget === 'form' ? formData.name : (quickRows.find((r) => r.id === ocrTarget)?.name || '')}
+          onClose={() => setOcrTarget(null)}
+          onPick={(name) => {
+            if (ocrTarget === 'form') {
+              setFormData((prev) => ({ ...prev, name }));
+              setFormError('');
+            } else {
+              upQuickRow(ocrTarget, { name });
+            }
+          }}
+        />
       )}
 
       {showQuickScan && (
@@ -1362,14 +1461,38 @@ export const Products: React.FC = () => {
                     </thead>
                     <tbody>
                       {quickRows.map((r, idx) => (
-                        <tr key={r.id} className="border-b border-slate-100 dark:border-slate-800">
+                        <tr key={r.id} className={`border-b border-slate-100 dark:border-slate-800 ${quickRowErrors[r.id] ? 'bg-rose-50/70 dark:bg-rose-900/15' : ''}`}>
                           <td className="py-2 pr-2 text-slate-400">{idx + 1}</td>
-                          <td className="py-2 pr-2 font-mono text-xs">{r.barcode}</td>
+                          <td className="py-2 pr-2 font-mono text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <span>{r.barcode}</span>
+                              <button
+                                type="button"
+                                title="Rescan this row's barcode"
+                                onClick={() => { setQuickScanRowId(r.id); setShowBarcodeScanner(true); }}
+                                className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30"
+                              >
+                                <Camera size={14} />
+                              </button>
+                            </div>
+                          </td>
                           <td className="py-2 pr-2 font-mono text-xs text-slate-500">{r.sku}</td>
                           <td className="py-2 pr-2">
                             <input value={r.name} onChange={(e) => upQuickRow(r.id, { name: e.target.value })}
                               placeholder="Product name"
-                              className="w-full min-w-[140px] px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600" />
+                              className="w-full min-w-[160px] px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600" />
+                            <div className="flex items-center justify-between gap-2 mt-1">
+                              <button
+                                type="button"
+                                onClick={() => setOcrTarget(r.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                              >
+                                <ScanText size={12} /> Read name
+                              </button>
+                            </div>
+                            {quickRowErrors[r.id] && (
+                              <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-1 max-w-[240px]">{quickRowErrors[r.id]}</p>
+                            )}
                           </td>
                           <td className="py-2 pr-2">
                             <input type="number" value={r.buyingPrice} onChange={(e) => upQuickRow(r.id, { buyingPrice: e.target.value })}
@@ -1386,13 +1509,18 @@ export const Products: React.FC = () => {
                           <td className="py-2 pr-2">
                             <select value={r.categoryId} onChange={(e) => upQuickRow(r.id, { categoryId: e.target.value })}
                               className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600">
-                              <option value="">None</option>
-                              {categories.filter((c) => c.isActive).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                              <option value="">No category</option>
+                              {categories.filter((c) => c.isActive || c.id === r.categoryId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                             </select>
                           </td>
                           <td className="py-2">
-                            <button onClick={() => setQuickRows((rows) => rows.filter((x) => x.id !== r.id))}
-                              className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded-lg" aria-label="Remove row">
+                            <button
+                              onClick={() => {
+                                setQuickRows((rows) => rows.filter((x) => x.id !== r.id));
+                                setQuickRowErrors((errs) => { const n = { ...errs }; delete n[r.id]; return n; });
+                              }}
+                              disabled={quickSaving}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded-lg disabled:opacity-50" aria-label="Remove row">
                               <Trash2 size={16} />
                             </button>
                           </td>
@@ -1402,10 +1530,14 @@ export const Products: React.FC = () => {
                   </table>
                 </div>
               )}
-              {formError && <p className="text-sm text-rose-600 dark:text-rose-400">{formError}</p>}
+              {quickBanner && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm font-medium text-rose-700 dark:text-rose-300 whitespace-pre-line">
+                  {quickBanner}
+                </div>
+              )}
             </div>
             <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
-              <button onClick={() => setQuickRows([])} disabled={quickSaving}
+              <button onClick={() => { setQuickRows([]); setQuickRowErrors({}); setQuickBanner(''); }} disabled={quickSaving}
                 className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold disabled:opacity-50">Clear</button>
               <button onClick={() => setShowQuickTable(false)} disabled={quickSaving}
                 className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold disabled:opacity-50">Close</button>

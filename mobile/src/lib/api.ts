@@ -97,8 +97,23 @@ const normUnits = (v: any): ProductUnit[] => {
     return { id, label, factorToBase: Number.isFinite(factor) && factor > 0 ? factor : 1, ...(Number.isFinite(price) && price > 0 ? { price } : {}), ...(e?.isDefault ? { isDefault: true } : {}) };
   }).filter((u) => !!u.label);
 };
-const productToDb = (p: Product) => ({ id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category_id: p.categoryId, supplier_id: p.supplierId || null, description: p.description, buying_price: p.buyingPrice, selling_price: p.sellingPrice, vat_percent: p.vatPercent, minimum_stock: p.minimumStock, expiry_date: p.expiryDate || null, image_url: p.imageUrl || null, is_active: p.isActive, created_at: p.createdAt, base_unit: p.baseUnit || 'piece', selling_units: normUnits(p.sellingUnits), purchase_units: normUnits(p.purchaseUnits) });
-const productFromDb = (x: any): Product => ({ id: s(x.id), name: x.name, sku: x.sku, barcode: x.barcode || '', categoryId: s(x.category_id), supplierId: x.supplier_id ? s(x.supplier_id) : '', description: x.description || '', buyingPrice: n(x.buying_price), sellingPrice: n(x.selling_price), vatPercent: n(x.vat_percent), minimumStock: n(x.minimum_stock), expiryDate: x.expiry_date || undefined, imageUrl: x.image_url || undefined, isActive: x.is_active, createdAt: x.created_at, baseUnit: x.base_unit || 'piece', sellingUnits: normUnits(x.selling_units), purchaseUnits: normUnits(x.purchase_units) });
+const cleanRef = (v: unknown): string | null => {
+  const t = String(v ?? '').trim();
+  return t && t !== 'null' && t !== 'undefined' ? t : null;
+};
+// Costs live in RLS-protected product_costs (merged via get_cost_data for costs.view roles).
+// Never write products.buying_price: cutover keeps it 0 so cashiers cannot read costs from products.
+let costAccess = false;
+const productToDb = (p: Product) => ({
+  id: p.id, name: String(p.name || '').trim(), sku: String(p.sku || '').trim(),
+  barcode: cleanRef(p.barcode), category_id: cleanRef(p.categoryId), supplier_id: cleanRef(p.supplierId),
+  description: p.description || '', selling_price: Number(p.sellingPrice || 0),
+  vat_percent: Number(p.vatPercent || 0), minimum_stock: Number(p.minimumStock || 0),
+  expiry_date: p.expiryDate || null, image_url: p.imageUrl || null, is_active: p.isActive !== false,
+  created_at: p.createdAt || new Date().toISOString(),
+  base_unit: p.baseUnit || 'piece', selling_units: normUnits(p.sellingUnits), purchase_units: normUnits(p.purchaseUnits),
+});
+const productFromDb = (x: any): Product => ({ id: s(x.id), name: x.name, sku: x.sku, barcode: x.barcode ? s(x.barcode) : '', categoryId: cleanRef(x.category_id) || '', supplierId: cleanRef(x.supplier_id) || '', description: x.description || '', buyingPrice: 0, sellingPrice: n(x.selling_price), vatPercent: n(x.vat_percent), minimumStock: n(x.minimum_stock), expiryDate: x.expiry_date || undefined, imageUrl: x.image_url || undefined, isActive: x.is_active, createdAt: x.created_at, baseUnit: x.base_unit || 'piece', sellingUnits: normUnits(x.selling_units), purchaseUnits: normUnits(x.purchase_units) });
 const quickButtonFromDb = (b: any): QuickSaleButton => ({ id: s(b.id), label: b.label, items: b.items || [], color: b.color || 'blue', branchScope: b.branch_scope || 'all', isActive: b.is_active, createdBy: s(b.created_by || ''), createdAt: b.created_at || '' });
 
 const stockToDb = (x: BranchStock) => ({ id: x.id, product_id: x.productId, branch_id: x.branchId, quantity: x.quantity, last_updated: x.lastUpdated, ...(x.sellingPrice != null ? { selling_price: x.sellingPrice } : {}) });
@@ -251,13 +266,27 @@ export const api = {
 
     const settingsRow = (settings.data || [])[0];
 
+    let mappedProducts = all(products).map(productFromDb);
+    // If this role may view costs, merge product_costs (kept in sync by both web and mobile saves).
+    costAccess = false;
+    try {
+      const { data: cd } = await supabase.rpc('get_cost_data' as never, (tenantId ? { p_business: tenantId } : {}) as never);
+      const costData = cd as any;
+      costAccess = !!costData?.allowed;
+      if (costAccess && Array.isArray(costData.costs) && costData.costs.length) {
+        const globalCost: Record<string, number> = {};
+        costData.costs.forEach((c: any) => { if (!c.branchId && !c.branch_id) globalCost[String(c.productId ?? c.product_id)] = Number(c.buyingPrice ?? c.buying_price ?? 0); });
+        mappedProducts = mappedProducts.map((p) => (globalCost[p.id] !== undefined ? { ...p, buyingPrice: globalCost[p.id] } : p));
+      }
+    } catch { /* costs not visible to this role */ }
+
     return {
       users: all(users).map(userFromDb),
       branches: all(branches).map(branchFromDb),
       categories: all(categories).map(categoryFromDb),
       suppliers: all(suppliers).map(supplierFromDb),
       customers: all(customers).map(customerFromDb),
-      products: all(products).map(productFromDb),
+      products: mappedProducts,
       productBarcodes: all(productBarcodes).map((x: any) => ({
         id: s(x.id), productId: s(x.product_id), barcode: s(x.barcode),
         unitId: x.unit_id ? s(x.unit_id) : undefined,
@@ -311,7 +340,20 @@ export const api = {
   saveCategory: (c: Category) => upsert('categories', categoryToDb(c)),
   saveSupplier: (x: Supplier) => upsert('suppliers', supplierToDb(x)),
   saveCustomer: (x: Customer) => upsert('customers', customerToDb(x)),
-  saveProduct: (x: Product) => upsert('products', productToDb(x)),
+  saveProduct: async (x: Product) => {
+    await upsert('products', productToDb(x));
+    // Save cost into permission-controlled product_costs (same as web saveProductCost).
+    // Only roles with costs.view can read/write product_costs; others never touch it.
+    if (costAccess) {
+      const tid = getActiveTenantId();
+      if (tid) {
+        const { error } = await supabase.from('product_costs').upsert({
+          tenant_id: tid, product_id: x.id, branch_id: '', buying_price: Number(x.buyingPrice || 0), updated_at: new Date().toISOString(),
+        } as never);
+        if (error) throw new Error(`Product details were saved, but buying price could not be saved: ${error.message}. Tap Save again to retry (it updates the same product without creating a duplicate).`);
+      }
+    }
+  },
   saveStock: (x: BranchStock) => upsert('branch_stock', stockToDb(x)),
   saveMovement: (x: StockMovement) => upsert('stock_movements', movementToDb(x)),
   saveNotification: (x: Notification) => upsert('notifications', notificationToDb(x)),
@@ -442,8 +484,8 @@ export const api = {
   async saveProductBarcode(input: { id?: string; productId: string; barcode: string; unitId?: string; unitLabel?: string; isPrimary?: boolean }) {
     const tid = getActiveTenantId();
     if (!tid) throw new Error('No active business');
-    const row = {
-      id: input.id || uid('pb'),
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const row: Record<string, unknown> = {
       tenant_id: tid,
       product_id: input.productId,
       barcode: input.barcode.trim(),
@@ -452,7 +494,10 @@ export const api = {
       is_primary: !!input.isPrimary,
       symbology: 'code128',
     };
-    const { error } = await supabase.from('product_barcodes').upsert(row);
+    // Only pass id on updates of existing rows; new rows use the database default gen_random_uuid()
+    // (previously uid('pb') produced non-UUID strings like "pb123..." causing 22P02 failures).
+    if (input.id && uuidRe.test(input.id)) row.id = input.id;
+    const { error } = await supabase.from('product_barcodes').upsert(row as never);
     if (error) throw dbError(error, 'Could not save barcode');
   },
   async deleteProductBarcode(id: string) {

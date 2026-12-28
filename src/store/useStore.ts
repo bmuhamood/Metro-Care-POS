@@ -143,10 +143,10 @@ interface POSState {
   deleteCustomer: (id: string) => void;
 
   // Product Management
-  addProduct: (product: Product, initialStock?: { branchId: string; quantity: number }) => void;
-  updateProduct: (id: string, updates: Partial<Product>) => void;
-  deactivateProduct: (id: string) => void;
-  activateProduct: (id: string) => void;
+  addProduct: (product: Product, initialStock?: { branchId: string; quantity: number }) => Promise<void>;
+  updateProduct: (id: string, updates: Partial<Product>) => Promise<void>;
+  deactivateProduct: (id: string) => Promise<void>;
+  activateProduct: (id: string) => Promise<void>;
   deleteProduct: (id: string) => void;
 
   // Stock Management
@@ -729,69 +729,78 @@ export const useStore = create<POSState>()((set, get) => ({
   },
 
   // Product Management
-  addProduct: (product, initialStock) => {
-    set((state) => ({ products: [...state.products, product] }));
-    void (async () => {
+  // Server-confirmed saves: local state is committed only after the server accepts the write.
+  // Errors roll back and are rethrown so callers (modals) can stay open and show the reason.
+  addProduct: async (product, initialStock) => {
+    try {
+      await api.saveProduct(product);
+    } catch (err) {
+      await get().refresh(['products']).catch(() => undefined);
+      reportError(err, 'Save product');
+      throw err;
+    }
+    set((state) => ({ products: [...state.products.filter((p) => p.id !== product.id), product] }));
+    if (initialStock && initialStock.quantity > 0) {
       try {
-        await api.saveProduct(product);
-        if (initialStock && initialStock.quantity > 0) {
-          await api.adjustStock({ branchId: initialStock.branchId, productId: product.id, mode: 'opening', qty: initialStock.quantity, reason: 'Initial stock on product creation' });
-          await get().refresh(['branch_stock', 'stock_movements']);
-        }
-        notifySuccess(`Product "${product.name}" added.`, 'Products');
-      } catch (err) {
-        reportError(err, 'Save product');
-        set((state) => ({ products: state.products.filter((p) => p.id !== product.id) }));
+        await api.adjustStock({ branchId: initialStock.branchId, productId: product.id, mode: 'opening', qty: initialStock.quantity, reason: 'Initial stock on product creation' });
+        await get().refresh(['branch_stock', 'stock_movements']);
+      } catch (stockErr) {
+        await get().refresh(['products']).catch(() => undefined);
+        reportError(stockErr, 'Initial stock');
+        const m = stockErr instanceof Error ? stockErr.message : String(stockErr);
+        throw new Error(`Product was saved, but initial stock could not be added: ${m}`);
       }
-    })();
+    }
+    notifySuccess(`Product "${product.name}" added.`, 'Products');
   },
 
-  updateProduct: (id, updates) => {
+  updateProduct: async (id, updates) => {
     const product = get().products.find((p) => p.id === id);
     if (!product) return;
     const updated = { ...product, ...updates };
-    set((state) => ({
-      products: state.products.map((p) => (p.id === id ? updated : p)),
-    }));
-    notifySuccess(`Product "${updated.name}" updated.`, 'Products');
-    void api.saveProduct(updated).catch((err) => {
-      reportError(err, 'Save product');
+    try {
+      await api.saveProduct(updated);
       set((state) => ({
-        products: state.products.map((p) => (p.id === id && p === updated ? product : p)),
+        products: state.products.map((p) => (p.id === id ? updated : p)),
       }));
-    });
+      notifySuccess(`Product "${updated.name}" updated.`, 'Products');
+    } catch (err) {
+      await get().refresh(['products']).catch(() => undefined);
+      reportError(err, 'Save product');
+      throw err;
+    }
   },
 
-  deactivateProduct: (id) => {
+  deactivateProduct: async (id) => {
     const product = get().products.find((p) => p.id === id);
     if (!product) return;
     const updated = { ...product, isActive: false };
-    set((state) => ({
-      products: state.products.map((p) => (p.id === id ? updated : p)),
-    }));
-    notifySuccess(`Product "${product.name}" deactivated.`, 'Products');
-    void api.saveProduct(updated).catch((err) => {
-      reportError(err, 'Save product');
+    try {
+      await api.saveProduct(updated);
       set((state) => ({
-        products: state.products.map((p) => (p.id === id && p === updated ? product : p)),
+        products: state.products.map((p) => (p.id === id ? updated : p)),
       }));
-    });
+      notifySuccess(`Product "${product.name}" deactivated.`, 'Products');
+    } catch (err) {
+      reportError(err, 'Save product');
+      throw err;
+    }
   },
 
-  activateProduct: (id) => {
+  activateProduct: async (id) => {
     const product = get().products.find((p) => p.id === id);
     if (!product) return;
     const updated = { ...product, isActive: true };
-    set((state) => ({
-      products: state.products.map((p) => (p.id === id ? updated : p)),
-    }));
-    notifySuccess(`Product "${product.name}" activated.`, 'Products');
-    void api.saveProduct(updated).catch((err) => {
-      reportError(err, 'Save product');
+    try {
+      await api.saveProduct(updated);
       set((state) => ({
-        products: state.products.map((p) => (p.id === id && p === updated ? product : p)),
+        products: state.products.map((p) => (p.id === id ? updated : p)),
       }));
-    });
+      notifySuccess(`Product "${product.name}" activated.`, 'Products');
+    } catch (err) {
+      reportError(err, 'Save product');
+      throw err;
+    }
   },
 
   deleteProduct: (id) => {
@@ -840,7 +849,7 @@ export const useStore = create<POSState>()((set, get) => ({
     try {
       await api.setBranchPrices(productId, prices);
       await get().refresh(['branch_stock']);
-    } catch (err) { reportError(err, 'Save branch price'); }
+    } catch (err) { reportError(err, 'Save branch price'); throw err; }
   },
 
   // Transfer Management
