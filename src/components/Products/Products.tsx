@@ -20,9 +20,10 @@ import { Product, ProductSellingUnit, ProductPurchaseUnit } from '../../types';
 import { UnitsEditor } from './UnitsEditor';
 import { generateInternalCode } from '../../utils/barcode';
 import { printBarcodeLabels } from '../../utils/printBarcodeLabels';
-import { uploadProductImage, deleteCloudinaryImage, canSeeCosts } from '../../services/api';
+import { api, uploadProductImage, deleteCloudinaryImage, canSeeCosts } from '../../services/api';
 import { generateUniqueSku } from '../../utils/sku';
-import { reportError } from '../../utils/errorBus';
+import { lookupProductName } from '../../utils/barcodeLookup';
+import { notifySuccess, reportError } from '../../utils/errorBus';
 import { SearchBox, ViewToggle, ViewMode } from '../ui/Toolbar';
 import { ProductThumb } from '../ui/ProductThumb';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -30,6 +31,17 @@ import { ProductDetails } from './ProductDetails';
 import { ProductBulkImport } from './ProductBulkImport';
 import { ProductCameraCapture } from './ProductCameraCapture';
 import { can } from '../../utils/permissions';
+
+interface QuickScanRow {
+  id: string;
+  barcode: string;
+  sku: string;
+  name: string;
+  buyingPrice: string;
+  sellingPrice: string;
+  stockQty: string;
+  categoryId: string;
+}
 
 const BarcodeScannerModal = lazy(() => import('../POS/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })));
 
@@ -62,6 +74,11 @@ export const Products: React.FC = () => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
+  const [showQuickScan, setShowQuickScan] = useState(false);
+  const [showQuickTable, setShowQuickTable] = useState(false);
+  const [quickRows, setQuickRows] = useState<QuickScanRow[]>([]);
+  const [quickFound, setQuickFound] = useState<Product | null>(null);
+  const [quickSaving, setQuickSaving] = useState(false);
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -158,6 +175,7 @@ export const Products: React.FC = () => {
 
   const openModal = (product?: Product) => {
     setFormError('');
+    setQuickFound(null);
     if (product) {
       setEditingProduct(product);
       const prices: Record<string, { selling: string; buying: string }> = {};
@@ -222,6 +240,104 @@ export const Products: React.FC = () => {
 
   /** Internal Code 128 barcode for a product that doesn't have a real manufacturer one. */
   const resolveFreeBarcode = () => generateInternalCode(products.map((p) => p.barcode));
+
+  const upQuickRow = (id: string, patch: Partial<QuickScanRow>) =>
+    setQuickRows((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  const findProductByCode = (code: string): Product | undefined => {
+    const key = code.toLowerCase();
+    return products.find((p) => p.barcode.toLowerCase() === key || p.sku.toLowerCase() === key);
+  };
+
+  /** Fast entry: each camera scan fills one row (barcode + unique SKU) without internet. */
+  const handleQuickScan = (raw: string) => {
+    const code = raw.trim();
+    if (!code) return;
+    const matched = findProductByCode(code);
+    if (matched) {
+      setQuickFound(matched);
+      setFormError(`Already saved: "${matched.name}" (SKU ${matched.sku}). Open it to edit or add stock.`);
+      return;
+    }
+    setQuickFound(null);
+    setFormError('');
+    setQuickRows((rows) => {
+      if (rows.some((r) => r.barcode.toLowerCase() === code.toLowerCase())) return rows;
+      const used = [...products.map((p) => p.sku), ...rows.map((r) => r.sku)];
+      const last = rows[rows.length - 1];
+      return [...rows, {
+        id: `scan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        barcode: code,
+        sku: generateUniqueSku(used),
+        name: '',
+        buyingPrice: last?.buyingPrice ?? '',
+        sellingPrice: last?.sellingPrice ?? '',
+        stockQty: '',
+        categoryId: last?.categoryId || categories[0]?.id || '',
+      }];
+    });
+    // Optional online name fill (only if the row is still unnamed and internet is available).
+    void lookupProductName(code).then((info) => {
+      if (!info) return;
+      setQuickRows((rows) => rows.map((r) => (r.barcode === code && !r.name.trim() ? { ...r, name: info.name } : r)));
+    });
+  };
+
+  const saveQuickRows = async () => {
+    const ready = quickRows.filter((r) => r.name.trim());
+    if (!ready.length) {
+      setFormError('Enter a product name for at least one scanned item.');
+      return;
+    }
+    setQuickSaving(true);
+    setFormError('');
+    const seenSku = new Set(products.map((p) => p.sku.toLowerCase()));
+    const seenBarcode = new Set(products.map((p) => p.barcode.toLowerCase()));
+    const seenName = new Set(products.map((p) => p.name.toLowerCase()));
+    const failed: string[] = [];
+    let ok = 0;
+    const branchId = currentUser?.branchId || branches[0]?.id || '';
+    for (const r of ready) {
+      const name = r.name.trim();
+      const sku = r.sku.trim() || generateUniqueSku(seenSku);
+      if (seenSku.has(sku.toLowerCase()) || seenBarcode.has(r.barcode.toLowerCase()) || seenName.has(name.toLowerCase())) {
+        failed.push(`${r.barcode}: duplicate name, SKU or barcode`);
+        continue;
+      }
+      try {
+        const product: Product = {
+          id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name, sku, barcode: r.barcode,
+          categoryId: r.categoryId || '', supplierId: '',
+          description: '',
+          buyingPrice: Number(r.buyingPrice) || 0,
+          sellingPrice: Number(r.sellingPrice) || 0,
+          vatPercent: settings.taxRate,
+          minimumStock: settings.lowStockThreshold,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+          baseUnit: 'piece',
+          sellingUnits: [], purchaseUnits: [],
+        };
+        await api.saveProduct(product);
+        const qty = snapQty(Number(r.stockQty)) || 0;
+        if (qty > 0 && branchId) {
+          await api.adjustStock({ branchId, productId: product.id, mode: 'opening', qty, reason: 'Initial stock from fast camera entry' });
+        }
+        seenSku.add(sku.toLowerCase());
+        seenBarcode.add(r.barcode.toLowerCase());
+        seenName.add(name.toLowerCase());
+        ok++;
+      } catch (err) {
+        failed.push(`${r.barcode}: ${err instanceof Error ? err.message : 'Save failed'}`);
+      }
+    }
+    await useStore.getState().refresh(['products', 'branch_stock', 'stock_movements']).catch(() => {});
+    setQuickRows((rows) => rows.filter((r) => !ready.some((done) => done.id === r.id)));
+    setQuickSaving(false);
+    if (ok > 0) notifySuccess(`Saved ${ok} product${ok === 1 ? '' : 's'}${failed.length ? ` (${failed.length} skipped)` : ''}.`, 'Fast scan entry');
+    if (failed.length) reportError(failed.slice(0, 3).join(' | '), 'Fast scan entry');
+  };
 
   const handleImageUpload = async (file: File) => {
     try {
@@ -470,6 +586,23 @@ export const Products: React.FC = () => {
             >
               <Printer size={18} />
               Print labels
+            </button>
+            {quickRows.length > 0 && (
+              <button
+                onClick={() => setShowQuickTable(true)}
+                className="flex items-center gap-2 px-4 py-2 bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 rounded-lg transition-colors font-semibold"
+              >
+                <Camera size={18} />
+                Review scanned ({quickRows.length})
+              </button>
+            )}
+            <button
+              onClick={() => setShowQuickScan(true)}
+              title="Scan barcodes one after another to fill product details automatically"
+              className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-700 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-slate-600 text-emerald-700 dark:text-emerald-300 rounded-lg transition-colors font-semibold"
+            >
+              <Camera size={18} />
+              Fast Scan Entry
             </button>
             <button
               onClick={() => setShowBulkImport(true)}
@@ -1078,8 +1211,12 @@ export const Products: React.FC = () => {
                 )}
               </div>
               {formError && (
-                <div className="px-4 py-2.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-600 dark:text-red-400">
-                  {formError}
+                <div className="px-4 py-2.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-600 dark:text-red-400 flex items-center justify-between gap-3">
+                  <span>{formError}</span>
+                  {quickFound && (
+                    <button type="button" onClick={() => { const p = quickFound; setQuickFound(null); setShowModal(false); openModal(p); }}
+                      className="px-3 py-1 rounded-lg bg-amber-600 text-white font-semibold shrink-0">Open product</button>
+                  )}
                 </div>
               )}
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-700">
@@ -1144,8 +1281,10 @@ export const Products: React.FC = () => {
               const match = products.find((p) => p.barcode === value && p.id !== editingProduct?.id);
               if (match) {
                 // Manufacturer barcode belongs to an existing product: keep its SKU untouched.
+                setQuickFound(match);
                 setFormError(`Barcode "${value}" belongs to ${match.name} (SKU ${match.sku}). Its existing SKU is preserved.`);
               } else {
+                setQuickFound(null);
                 setFormData((prev) => ({ ...prev, barcode: value }));
                 setFormError('');
               }
@@ -1155,6 +1294,128 @@ export const Products: React.FC = () => {
             knownIdentifiers={knownIdentifiers}
           />
         </Suspense>
+      )}
+
+      {showQuickScan && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            continuous
+            onDetected={handleQuickScan}
+            onClose={() => {
+              setShowQuickScan(false);
+              if (quickRows.length > 0) setShowQuickTable(true);
+            }}
+            knownIdentifiers={knownIdentifiers}
+          />
+        </Suspense>
+      )}
+
+      {showQuickTable && (
+        <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true" aria-label="Fast scan entry">
+          <div className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-700">
+              <div>
+                <h3 className="text-lg font-bold flex items-center gap-2"><Camera size={20} className="text-emerald-500" /> Fast scan entry ({quickRows.length})</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Barcode and SKU are filled automatically. Scanning needs no internet; saving syncs your products.
+                </p>
+              </div>
+              <button onClick={() => setShowQuickTable(false)} className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-4 overflow-auto space-y-3 flex-1">
+              {quickFound && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-sm flex items-center justify-between gap-3">
+                  <span>Already saved: <b>{quickFound.name}</b> (SKU {quickFound.sku}) — its SKU is preserved.</span>
+                  <button
+                    onClick={() => { setShowQuickTable(false); openModal(quickFound); }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold shrink-0"
+                  >Open product</button>
+                </div>
+              )}
+              <button
+                onClick={() => setShowQuickScan(true)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center gap-2"
+              >
+                <Camera size={17} /> Scan more barcodes
+              </button>
+              {quickRows.length === 0 ? (
+                <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
+                  Click “Scan more barcodes”, then point the camera at product barcodes one after another.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm border-collapse">
+                    <thead>
+                      <tr className="text-left text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-2 pr-2">#</th>
+                        <th className="py-2 pr-2">Barcode</th>
+                        <th className="py-2 pr-2">SKU (auto)</th>
+                        <th className="py-2 pr-2">Name *</th>
+                        <th className="py-2 pr-2">Buying</th>
+                        <th className="py-2 pr-2">Selling</th>
+                        <th className="py-2 pr-2">Stock</th>
+                        <th className="py-2 pr-2">Category</th>
+                        <th className="py-2"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {quickRows.map((r, idx) => (
+                        <tr key={r.id} className="border-b border-slate-100 dark:border-slate-800">
+                          <td className="py-2 pr-2 text-slate-400">{idx + 1}</td>
+                          <td className="py-2 pr-2 font-mono text-xs">{r.barcode}</td>
+                          <td className="py-2 pr-2 font-mono text-xs text-slate-500">{r.sku}</td>
+                          <td className="py-2 pr-2">
+                            <input value={r.name} onChange={(e) => upQuickRow(r.id, { name: e.target.value })}
+                              placeholder="Product name"
+                              className="w-full min-w-[140px] px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600" />
+                          </td>
+                          <td className="py-2 pr-2">
+                            <input type="number" value={r.buyingPrice} onChange={(e) => upQuickRow(r.id, { buyingPrice: e.target.value })}
+                              className="w-20 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600" />
+                          </td>
+                          <td className="py-2 pr-2">
+                            <input type="number" value={r.sellingPrice} onChange={(e) => upQuickRow(r.id, { sellingPrice: e.target.value })}
+                              className="w-20 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600" />
+                          </td>
+                          <td className="py-2 pr-2">
+                            <input type="number" value={r.stockQty} onChange={(e) => upQuickRow(r.id, { stockQty: e.target.value })}
+                              className="w-20 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600" />
+                          </td>
+                          <td className="py-2 pr-2">
+                            <select value={r.categoryId} onChange={(e) => upQuickRow(r.id, { categoryId: e.target.value })}
+                              className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600">
+                              <option value="">None</option>
+                              {categories.filter((c) => c.isActive).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                            </select>
+                          </td>
+                          <td className="py-2">
+                            <button onClick={() => setQuickRows((rows) => rows.filter((x) => x.id !== r.id))}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded-lg" aria-label="Remove row">
+                              <Trash2 size={16} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {formError && <p className="text-sm text-rose-600 dark:text-rose-400">{formError}</p>}
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+              <button onClick={() => setQuickRows([])} disabled={quickSaving}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold disabled:opacity-50">Clear</button>
+              <button onClick={() => setShowQuickTable(false)} disabled={quickSaving}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold disabled:opacity-50">Close</button>
+              <button onClick={saveQuickRows} disabled={quickSaving || quickRows.length === 0}
+                className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold disabled:opacity-50 flex items-center gap-2">
+                <Save size={17} /> {quickSaving ? 'Saving...' : `Save ${quickRows.length} product${quickRows.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <ConfirmDialog

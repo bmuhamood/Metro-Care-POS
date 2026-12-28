@@ -37,6 +37,8 @@ interface Props {
   onClose: () => void;
   /** Known barcodes/SKUs/product names used only by the secondary OCR fallback. */
   knownIdentifiers?: Map<string, string>;
+  /** Keep camera open for rapid product entry (reports every scanned code). */
+  continuous?: boolean;
 }
 
 interface LowLightCapabilities {
@@ -54,6 +56,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
   onDetected,
   onClose,
   knownIdentifiers,
+  continuous = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -75,9 +78,13 @@ export const BarcodeScannerModal: React.FC<Props> = ({
   const acceptedRef = useRef(false); // single-scan: first valid code wins
   const activeRef = useRef(true);
   const onDetectedRef = useRef(onDetected);
+  const onCloseRef = useRef(onClose);
   const knownRef = useRef(knownIdentifiers);
+  const continuousRef = useRef(continuous);
   onDetectedRef.current = onDetected;
+  onCloseRef.current = onClose;
   knownRef.current = knownIdentifiers;
+  continuousRef.current = continuous;
 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState<string>('');
@@ -116,13 +123,18 @@ export const BarcodeScannerModal: React.FC<Props> = ({
     if (now - lastSuccessAtRef.current < ANY_CODE_COOLDOWN_MS) return;
     lastReadRef.current = { value: code, at: now };
     lastSuccessAtRef.current = now;
+    if (continuousRef.current) {
+      // Fast product entry: report the code and keep the camera running.
+      onDetectedRef.current(code);
+      return;
+    }
     acceptedRef.current = true; // single-scan: close after first valid decode
     activeRef.current = false;
     stopCamera();
     void releaseOcrWorker();
     onDetectedRef.current(code);
-    onClose();
-  }, [onClose, stopCamera]);
+    onCloseRef.current();
+  }, [stopCamera]);
 
   const applyTorch = useCallback(async (on: boolean): Promise<boolean> => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -329,7 +341,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
         }
         if (result) {
           acceptCode(result.getText());
-          return; // single-scan
+          if (!continuousRef.current) return; // single-scan stops; batch keeps scanning
         }
       } catch { /* decoding errors are expected per frame */ }
 
@@ -430,6 +442,14 @@ export const BarcodeScannerModal: React.FC<Props> = ({
           </div>
 
           <div className="flex gap-2">
+            {continuous && (
+              <button
+                onClick={onClose}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center gap-2 text-sm font-semibold"
+              >
+                Done scanning
+              </button>
+            )}
             <button
               onClick={() => startCamera(deviceId)}
               className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center gap-2 text-sm font-medium"
@@ -464,7 +484,9 @@ export const BarcodeScannerModal: React.FC<Props> = ({
             </button>
           </form>
           <p className="text-[11px] text-slate-400 text-center">
-            Scans one code, then closes. Low light turns torch on automatically. EAN-13/8, UPC-A/E, Code 128, Code 39, ITF.
+            {continuous
+              ? 'Fast entry: camera stays on while you scan product after product. Low light turns torch on automatically.'
+              : 'Scans one code, then closes. Low light turns torch on automatically. EAN-13/8, UPC-A/E, Code 128, Code 39, ITF.'}
           </p>
         </div>
       </div>

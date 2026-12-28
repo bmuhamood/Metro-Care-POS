@@ -6,7 +6,7 @@ import ErrorBoundary from './src/components/ErrorBoundary';
 import AppNavigator from './src/navigation/AppNavigator';
 import SubscriptionPaymentForm from './src/components/SubscriptionPaymentForm';
 import CameraScannerModal from './src/components/CameraScannerModal';
-import { registerScannerFallback } from './src/lib/barcodeScanner';
+import { registerBatchScanner, registerScannerFallback } from './src/lib/barcodeScanner';
 import { View, Text, ActivityIndicator, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from './src/theme';
@@ -52,10 +52,15 @@ function Root() {
   const { loading, flash, clearFlash, offline, subscriptionWarning, subscriptionBlocked, catchErr } = useApp();
   const insets = useSafeAreaInsets();
   const [scannerResolve, setScannerResolve] = useState<((code: string | null) => void) | null>(null);
+  const [batchScan, setBatchScan] = useState<{ onCode: (code: string) => void; onClose: () => void } | null>(null);
 
   useEffect(() => {
     registerScannerFallback(() => new Promise<string | null>((resolve) => setScannerResolve(() => resolve)));
-    return () => registerScannerFallback(null);
+    registerBatchScanner((onCode, onClose) => setBatchScan({ onCode, onClose }));
+    return () => {
+      registerScannerFallback(null);
+      registerBatchScanner(null);
+    };
   }, []);
 
   const finishFallbackScan = (code: string | null) => {
@@ -109,6 +114,12 @@ function Root() {
         visible={!!scannerResolve}
         onScan={(code) => finishFallbackScan(code)}
         onClose={() => finishFallbackScan(null)}
+      />
+      <CameraScannerModal
+        visible={!!batchScan}
+        continuous
+        onScan={(code) => batchScan?.onCode(code)}
+        onClose={() => { batchScan?.onClose(); setBatchScan(null); }}
       />
       {subscriptionWarning ? (
         <View

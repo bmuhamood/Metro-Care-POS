@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, Image, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -10,7 +10,9 @@ import { colors } from '../theme';
 import { Screen, Card, Row, Input, Button, Sheet, Picker, SectionTitle, Empty, Badge, SearchBar, FilterChips, PageHeader, InfoBanner, Divider } from '../ui';
 import { formatCurrency } from '../lib/format';
 import { api, uid, Product, Category, Supplier } from '../lib/api';
-import { scanBarcode } from '../lib/barcodeScanner';
+import { scanBarcode, startBatchScan } from '../lib/barcodeScanner';
+import { normalizeBarcode } from '../lib/barcodeProtocol';
+import { lookupProductName } from '../lib/barcodeLookup';
 import { generateUniqueSku } from '../lib/sku';
 import {
   IMPORT_COLUMNS, IMPORT_TEMPLATE_CSV, IMPORT_UNITS_HELP,
@@ -30,6 +32,17 @@ const KG_PRESETS = [
 ];
 
 type Filter = 'all' | 'in_stock' | 'low' | 'active' | 'inactive';
+
+type ScanRow = {
+  id: string;
+  barcode: string;
+  sku: string;
+  name: string;
+  buyingPrice: string;
+  sellingPrice: string;
+  stockQty: string;
+  categoryId: string;
+};
 
 import { useT } from '../lib/i18n';
 export default function ProductsScreen() {
@@ -56,6 +69,20 @@ export default function ProductsScreen() {
   const [importFileName, setImportFileName] = useState('');
   const [importResult, setImportResult] = useState<{ ok: number; failed: string[] } | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [scanBatchOpen, setScanBatchOpen] = useState(false);
+  const [scanRows, setScanRows] = useState<ScanRow[]>([]);
+  const [scanFound, setScanFound] = useState<Product | null>(null);
+  const [scanBatchBusy, setScanBatchBusy] = useState(false);
+  const [scanSheetOpen, setScanSheetOpen] = useState(false);
+  const scanRowsRef = useRef<ScanRow[]>([]);
+  scanRowsRef.current = scanRows;
+
+  const findProductByCode = (code: string): Product | undefined => {
+    const pkgHit = data.productBarcodes.find((b) => b.barcode === code);
+    if (pkgHit) return data.products.find((p) => p.id === pkgHit.productId);
+    const key = code.toLowerCase();
+    return data.products.find((p) => p.barcode.toLowerCase() === key || p.sku.toLowerCase() === key);
+  };
 
   const scanInto = async (target: 'barcode' | 'pkg') => {
     setScanning(true);
@@ -63,14 +90,13 @@ export default function ProductsScreen() {
       const code = await scanBarcode();
       if (code) {
         if (target === 'barcode') {
-          const pkgHit = data.productBarcodes.find((b) => b.barcode === code);
-          const matched = pkgHit
-            ? data.products.find((p) => p.id === pkgHit.productId)
-            : data.products.find((p) => p.barcode === code);
+          const matched = findProductByCode(code);
           if (matched && matched.id !== editing) {
-            toast(`Barcode belongs to ${matched.name} (SKU ${matched.sku}). Its existing SKU is preserved.`, 'error');
+            setScanFound(matched);
+            toast(`Barcode belongs to ${matched.name} (SKU ${matched.sku}). Its SKU is preserved.`, 'warning');
             return;
           }
+          setScanFound(null);
           fp('barcode', code);
         } else setPkgCode(code);
       }
@@ -79,6 +105,108 @@ export default function ProductsScreen() {
     } finally {
       setScanning(false);
     }
+  };
+
+  const upScanRow = (id: string, patch: Partial<ScanRow>) =>
+    setScanRows((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  const handleBatchCode = (raw: string) => {
+    const code = normalizeBarcode(raw);
+    if (!code) return;
+    const matched = findProductByCode(code);
+    if (matched) {
+      setScanFound(matched);
+      toast(`Already saved: ${matched.name} (SKU ${matched.sku})`, 'warning');
+      return;
+    }
+    setScanFound(null);
+    const current = scanRowsRef.current;
+    if (current.some((r) => r.barcode === code)) {
+      toast('Barcode already scanned', 'warning');
+      return;
+    }
+    const used = [...data.products.map((p) => p.sku), ...current.map((r) => r.sku)];
+    const last = current[current.length - 1];
+    const next: ScanRow = {
+      id: uid('scan'),
+      barcode: code,
+      sku: generateUniqueSku(used),
+      name: '',
+      buyingPrice: last?.buyingPrice ?? '',
+      sellingPrice: last?.sellingPrice ?? '',
+      stockQty: '',
+      categoryId: last?.categoryId || catOptions[0]?.value || '',
+    };
+    setScanRows((rows) => (rows.some((r) => r.barcode === code) ? rows : [...rows, next]));
+    toast(`Scanned ${code} — fill the name and prices`, 'success');
+    // Optional online name fill (only if the row is still unnamed and internet is available).
+    void lookupProductName(code).then((info) => {
+      if (!info) return;
+      setScanRows((rows) => rows.map((r) => (r.barcode === code && !r.name.trim() ? { ...r, name: info.name } : r)));
+    });
+  };
+
+  const closeQuickScan = () => {
+    setScanBatchOpen(false);
+    setScanSheetOpen(true);
+  };
+
+  const startQuickScan = async () => {
+    setScanBatchOpen(true);
+    try {
+      await startBatchScan(handleBatchCode, closeQuickScan);
+    } catch (e) {
+      setScanBatchOpen(false);
+      toast(e instanceof Error ? e.message : 'Could not open the camera scanner.', 'error');
+    }
+  };
+
+  const saveScanRows = async () => {
+    const ready = scanRows.filter((r) => String(r.name || '').trim());
+    if (!ready.length) { toast('Enter a product name for at least one scanned item', 'warning'); return; }
+    setScanBatchBusy(true);
+    const seenSku = new Set(data.products.map((p) => p.sku.toLowerCase()));
+    const seenBarcode = new Set(data.products.map((p) => p.barcode.toLowerCase()));
+    const seenName = new Set(data.products.map((p) => p.name.toLowerCase()));
+    const failed: string[] = [];
+    let ok = 0;
+    const branch = data.branches.find((b) => b.id === defaultBranchId()) || data.branches[0];
+    for (const r of ready) {
+      const name = String(r.name).trim();
+      const sku = String(r.sku || '').trim() || generateUniqueSku(seenSku);
+      if (seenSku.has(sku.toLowerCase()) || seenBarcode.has(r.barcode.toLowerCase()) || seenName.has(name.toLowerCase())) {
+        failed.push(`${r.barcode}: duplicate name, SKU or barcode`);
+        continue;
+      }
+      try {
+        const product: Product = {
+          id: uid('prod'),
+          name, sku, barcode: r.barcode,
+          categoryId: r.categoryId || '', supplierId: '', description: '',
+          buyingPrice: Number(r.buyingPrice) || 0,
+          sellingPrice: Number(r.sellingPrice) || 0,
+          vatPercent: s.taxRate, minimumStock: s.lowStockThreshold,
+          isActive: true, createdAt: new Date().toISOString(), baseUnit: 'piece',
+          sellingUnits: [], purchaseUnits: [],
+        };
+        await saveProduct(product);
+        const qty = Number(r.stockQty);
+        if (qty > 0 && branch) {
+          await addStockToProduct(product.id, qty, branch.id, 'Initial stock from fast camera entry');
+        }
+        seenSku.add(sku.toLowerCase());
+        seenBarcode.add(r.barcode.toLowerCase());
+        seenName.add(name.toLowerCase());
+        ok++;
+      } catch (e) {
+        failed.push(`${r.barcode}: ${e instanceof Error ? e.message : 'Save failed'}`);
+      }
+    }
+    try { await refresh(); } catch {}
+    setScanRows((rows) => rows.filter((r) => !ready.some((okRow) => okRow.id === r.id)));
+    setScanBatchBusy(false);
+    toast(ok ? `Saved ${ok} product${ok === 1 ? '' : 's'}${failed.length ? `, ${failed.length} skipped` : ''}` : failed[0] || 'Nothing saved', ok ? 'success' : 'error');
+    if (failed.length > 0) catchErr(failed.slice(0, 3).join(' | '), 'Some scanned products were not saved');
   };
 
   const list = useMemo(() => data.products
@@ -101,7 +229,7 @@ export default function ProductsScreen() {
   const defaultBranchId = () => data.branches.find((b) => b.id === (data.settings as any).defaultBranchId)?.id || data.branches[0]?.id || '';
   const reset = () => {
     setOpen(false); setEditing(null); setForm({}); setImage(null); setPkgCode(''); setPkgUnitId('');
-    setStockQty(''); setStockBranchId('');
+    setStockQty(''); setStockBranchId(''); setScanFound(null);
   };
   const openNew = () => {
     setEditing(null);
@@ -372,6 +500,25 @@ export default function ProductsScreen() {
       <FilterChips items={filters} value={filter} onChange={setFilter} />
       <Picker label="Category" value={catId} options={[{ label: 'All categories', value: 'all' }, ...catOptions]} onChange={setCatId} />
 
+      <Card style={{ marginBottom: 12, backgroundColor: colors.primarySoft }}>
+        <Button label="Fast scan entry (camera)" variant="success" icon="scan-outline" onPress={startQuickScan} />
+        <Text style={{ color: colors.sub, fontSize: 12, marginTop: 8, lineHeight: 18 }}>
+          Point the camera at barcodes one after another. The camera stays on and fills each barcode and SKU automatically. Scanning works even with very low internet — save when you are ready.
+        </Text>
+        {scanFound ? (
+          <View style={{ marginTop: 10, backgroundColor: colors.bg, borderRadius: 10, padding: 10 }}>
+            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>
+              Already saved: {scanFound.name} (SKU {scanFound.sku})
+            </Text>
+            <Button label="Open this product" variant="outline" icon="create-outline" onPress={() => { setScanFound(null); openEdit(scanFound); }} style={{ marginTop: 8 }} />
+          </View>
+        ) : null}
+        {scanRows.length > 0 ? (
+          <Button label={`Review ${scanRows.length} scanned product${scanRows.length === 1 ? '' : 's'}`}
+            variant="outline" icon="list-outline" onPress={() => setScanSheetOpen(true)} style={{ marginTop: 10 }} />
+        ) : null}
+      </Card>
+
       <SectionTitle title={`Results (${list.length})`} />
       {list.length === 0 ? <Empty text="No products match your search or filters" icon="cube-outline" /> : null}
       {list.map((p) => {
@@ -438,6 +585,10 @@ export default function ProductsScreen() {
               <Button label={scanning ? 'Scanning...' : 'Scan barcode'} variant="outline" icon="scan-outline" loading={scanning} onPress={() => scanInto('barcode')} style={{ marginTop: 6 }} />
             </View>
           </Row>
+          {scanFound ? (
+            <Button label={`Open existing: ${scanFound.name}`} variant="outline" icon="create-outline"
+              onPress={() => { const found = scanFound; setScanFound(null); openEdit(found); }} style={{ marginBottom: 8 }} />
+          ) : null}
           <Picker label="Category" value={form.categoryId || ''} options={[{ label: 'No category', value: '' }, ...catOptions]} onChange={(v) => fp('categoryId', v)} />
           <Picker label="Supplier" value={form.supplierId || ''} options={[{ label: 'No supplier', value: '' }, ...supOptions]} onChange={(v) => fp('supplierId', v)} />
           <View style={{ flexDirection: 'row' }}>
@@ -597,6 +748,49 @@ export default function ProductsScreen() {
           {importResult ? (
             <InfoBanner tone={importResult.failed.length ? 'warning' : 'success'}
               text={`${importResult.ok} imported.${importResult.failed.length ? ' Skipped: ' + importResult.failed.slice(0, 5).join(' | ') : ''}`} />
+          ) : null}
+        </Card>
+      </Sheet>
+
+      <Sheet visible={scanSheetOpen} title={`Fast scan entry (${scanRows.length})`} onClose={() => setScanSheetOpen(false)}>
+        <Card style={{ borderWidth: 0, padding: 0 }}>
+          <InfoBanner tone="info" text="Barcode and SKU are filled automatically. Add the product name and prices, then save all at once. Nothing is duplicated if a barcode already exists." />
+          <Button label="Scan more barcodes" variant="success" icon="scan-outline" onPress={startQuickScan} style={{ marginTop: 10, marginBottom: 10 }} />
+          {scanRows.length === 0 ? <Empty text="Scan a product barcode to start filling the table" icon="scan-outline" /> : null}
+          {scanRows.map((r, i) => (
+            <Card key={r.id} style={{ padding: 10, marginBottom: 8, backgroundColor: colors.bg }}>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 13 }}>Scanned #{i + 1}</Text>
+                <Pressable onPress={() => setScanRows((rows) => rows.filter((x) => x.id !== r.id))} hitSlop={8}>
+                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                </Pressable>
+              </Row>
+              <Text style={{ color: colors.sub, fontSize: 11, marginBottom: 6 }}>Barcode: {r.barcode} · SKU: {r.sku}</Text>
+              <Input label="Name *" placeholder="Product name" value={r.name} onChangeText={(v) => upScanRow(r.id, { name: v })} />
+              <Row>
+                <View style={{ flex: 1, marginRight: 6 }}>
+                  <Input label="Buying price" keyboardType="numeric" value={r.buyingPrice} onChangeText={(v) => upScanRow(r.id, { buyingPrice: v })} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Input label="Selling price" keyboardType="numeric" value={r.sellingPrice} onChangeText={(v) => upScanRow(r.id, { sellingPrice: v })} />
+                </View>
+              </Row>
+              <Row>
+                <View style={{ flex: 1, marginRight: 6 }}>
+                  <Input label="Initial stock" keyboardType="numeric" value={r.stockQty} onChangeText={(v) => upScanRow(r.id, { stockQty: v })} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Picker label="Category" value={r.categoryId} options={[{ label: 'No category', value: '' }, ...catOptions]} onChange={(v) => upScanRow(r.id, { categoryId: v })} />
+                </View>
+              </Row>
+            </Card>
+          ))}
+          {scanRows.length > 0 ? (
+            <>
+              <Button label={scanBatchBusy ? 'Saving...' : `Save ${scanRows.length} product${scanRows.length === 1 ? '' : 's'}`}
+                variant="primary" icon="checkmark" loading={scanBatchBusy} onPress={saveScanRows} />
+              <Button label="Clear list" variant="outline" onPress={() => setScanRows([])} style={{ marginTop: 8 }} />
+            </>
           ) : null}
         </Card>
       </Sheet>

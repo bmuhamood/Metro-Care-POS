@@ -16,10 +16,12 @@ const BRIGHT_LUX = 140;
 // null = automatic; true/false = cashier manually chose for this app session.
 let manualTorchPref: boolean | null = null;
 
-export default function CameraScannerModal({ visible, onScan, onClose }: {
+export default function CameraScannerModal({ visible, onScan, onClose, continuous = false }: {
   visible: boolean;
   onScan: (code: string) => void;
   onClose: () => void;
+  /** Keep the camera open for repeated scans (fast product entry). */
+  continuous?: boolean;
 }) {
   const [granted, setGranted] = useState<boolean | null>(null);
   const [torchOn, setTorchOn] = useState(false);
@@ -92,6 +94,8 @@ export default function CameraScannerModal({ visible, onScan, onClose }: {
     const code = decodeFilter.current.accept(data);
     if (!code) return;
     onScan(code);
+    // Single-scan mode closes after one code; batch/entry mode keeps scanning.
+    if (!continuous) onClose();
   };
 
   return (
@@ -137,8 +141,16 @@ export default function CameraScannerModal({ visible, onScan, onClose }: {
           </Pressable>
           <View style={styles.frame} />
           <Text style={styles.hint}>
-            {lowLight && torchOn ? 'Low light: torch is on - point at barcode' : 'Point your camera at a product barcode'}
+            {continuous
+              ? (lowLight && torchOn ? 'Low light: torch on — scan barcode after barcode' : 'Keep scanning — camera stays on')
+              : (lowLight && torchOn ? 'Low light: torch is on - point at barcode' : 'Point your camera at a product barcode')}
           </Text>
+          {continuous ? (
+            <Pressable style={styles.done} onPress={onClose}>
+              <Ionicons name="checkmark" size={18} color="#fff" />
+              <Text style={styles.doneText}>Done scanning</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -169,7 +181,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(56,189,248,0.06)',
   },
   hint: {
-    position: 'absolute', bottom: 60, color: '#fff', fontSize: 14, fontWeight: '700',
+    position: 'absolute', bottom: 90, color: '#fff', fontSize: 14, fontWeight: '700',
     backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20,
   },
+  done: {
+    position: 'absolute', bottom: 30, flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 24,
+  },
+  doneText: { color: '#fff', fontWeight: '800', fontSize: 15 },
 });

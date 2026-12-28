@@ -8,10 +8,37 @@ export const BARCODE_TYPES: BarcodeType[] = [
 ];
 
 let fallbackScanner: (() => Promise<string | null>) | null = null;
+let batchScanner: ((onCode: (code: string) => void, onClose: () => void) => void) | null = null;
 
 /** Register an in-app camera scanner used when the OS Google Code Scanner is unavailable. */
 export function registerScannerFallback(fn: (() => Promise<string | null>) | null) {
   fallbackScanner = fn;
+}
+
+/**
+ * Register the continuous camera scanner used for fast product entry.
+ * Unlike single-scan, it stays open and reports every scanned barcode.
+ */
+export function registerBatchScanner(
+  fn: ((onCode: (code: string) => void, onClose: () => void) => void) | null,
+) {
+  batchScanner = fn;
+}
+
+/** Opens the camera for repeated scans (product entry). Scanning works without internet. */
+export async function startBatchScan(
+  onCode: (code: string) => void,
+  onClose: () => void,
+): Promise<void> {
+  if (!batchScanner) {
+    throw new Error('The camera scanner is not ready yet. Please try again.');
+  }
+  await Camera.requestCameraPermissionsAsync().then((perm) => {
+    if (!perm.granted) {
+      throw new Error('Camera permission is needed to scan barcodes. Allow it in phone Settings.');
+    }
+  });
+  batchScanner(onCode, onClose);
 }
 
 function isMissingModuleError(e: unknown): boolean {
