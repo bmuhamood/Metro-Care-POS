@@ -5,6 +5,7 @@ import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase';
 import { getActiveTenantId, loginEmail, normalizeLogin, resolveActiveBusiness, setActiveTenantId } from './tenant';
 import { uploadCloudinaryImage, deleteCloudinaryImage } from './cloudinary';
 import { normalizeMessage } from './errorBus';
+import { normalizeBarcode } from './barcodeProtocol';
 
 export { deleteCloudinaryImage };
 
@@ -168,32 +169,75 @@ const withTenant = <T extends object>(row: T): T => {
   const t = getActiveTenantId();
   return t && (row as any).tenant_id === undefined ? { ...row, tenant_id: t } : row;
 };
+/** True only when the server rejected our access token (never for role/RLS permission errors). */
+export const isAuthTokenError = (err: unknown): boolean => {
+  if (!err) return false;
+  const e = err as { code?: string; status?: number; message?: string };
+  const code = String(e.code || '').toUpperCase();
+  if (code === 'PGRST301' || code === 'PGRST302' || code === 'PGRST303') return true;
+  if (e.status === 401) return true;
+  const msg = String(e.message || (typeof err === 'string' ? err : ''));
+  return /jwt expired|jwt is expired|invalid jwt|token is expired|token has expired|invalid authentication credentials/i.test(msg);
+};
+
+let refreshInFlight: Promise<any | null> | null = null;
+const refreshSessionShared = async (): Promise<any | null> => {
+  if (!refreshInFlight) {
+    refreshInFlight = supabase.auth.refreshSession()
+      .then(({ data }) => data.session || null)
+      .catch(() => null)
+      .finally(() => { refreshInFlight = null; });
+  }
+  return refreshInFlight;
+};
+
+const sessionExpiresSoon = (s: { expires_at?: number } | null | undefined): boolean =>
+  !s || !s.expires_at || s.expires_at * 1000 < Date.now() + 30_000;
+
 const assertSession = async () => {
   const { data: { session } } = await supabase.auth.getSession();
-  if (session) return;
-  const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
-  if (refreshed.session) return;
+  if (session && !sessionExpiresSoon(session)) return session;
+  const refreshed = await refreshSessionShared();
+  if (refreshed) return refreshed;
+  // Offline with an expired token: let the request fail with its real network error.
+  if (session?.access_token) return session;
   throw new Error('Your sign-in has expired. Please sign in again.');
 };
+
+/**
+ * Runs a Supabase query/RPC with a pre-session check and ONE refresh-and-retry if the server
+ * rejects the access token. `make` must capture the SAME pre-built args/row/client_ref so a
+ * retry can never create a duplicate or change the payload. Always resolves to { data, error }.
+ */
+const runWithAuthRetry = async <T extends { data: any; error: any }>(
+  make: () => PromiseLike<T>,
+): Promise<T> => {
+  await assertSession();
+  let res = await make();
+  if (res?.error && isAuthTokenError(res.error)) {
+    const refreshed = await refreshSessionShared();
+    if (refreshed) res = await make();
+  }
+  return res;
+};
+
 /** All RPCs run as an authenticated user; an expired session would otherwise fail as anonymous. */
 const rpcCall = async (fn: string, args: Record<string, unknown>) => {
-  await assertSession();
-  return supabase.rpc(fn as never, args as never);
+  return runWithAuthRetry(() => supabase.rpc(fn as never, args as never));
 };
 const insert = async <T extends object>(table: string, rows: T[]) => {
-  await assertSession();
-  const { error } = await supabase.from(table).insert(rows.map(withTenant) as any);
+  const payload = rows.map(withTenant) as any;
+  const { error } = await runWithAuthRetry(() => supabase.from(table).insert(payload));
   if (error) throw dbError(error, `Could not save ${table}`);
 };
 const dbError = (e: any, context: string) => new Error(normalizeMessage(e, `Could not save ${context}. Please try again.`));
 const upsert = async <T extends object>(table: string, row: T) => {
-  await assertSession();
-  const { error } = await supabase.from(table).upsert(withTenant(row) as any);
+  const payload = withTenant(row) as any;
+  const { error } = await runWithAuthRetry(() => supabase.from(table).upsert(payload));
   if (error) throw dbError(error, `Could not save ${table}`);
 };
 const del = async (table: string, column: string, value: string) => {
-  await assertSession();
-  const { error } = await supabase.from(table).delete().eq(column as never, value);
+  const { error } = await runWithAuthRetry(() => supabase.from(table).delete().eq(column as never, value));
   if (error) throw dbError(error, `Could not delete from ${table}`);
 };
 
@@ -233,10 +277,10 @@ export const api = {
   async loadAll(): Promise<AppData> {
     if (!getActiveTenantId()) await resolveActiveBusiness();
     const tenantId = getActiveTenantId();
-    const selector = (t: string) => {
+    const selector = (t: string) => runWithAuthRetry(() => {
       const q = supabase.from(t).select('*');
       return tenantId ? q.eq('tenant_id', tenantId) : q;
-    };
+    });
     const [
       users, branches, categories, suppliers, customers, products, productBarcodes, branchStocks,
       stockMovements, sales, stockTransfers, notifications, auditLogs, expenses,
@@ -270,8 +314,8 @@ export const api = {
     // If this role may view costs, merge product_costs (kept in sync by both web and mobile saves).
     costAccess = false;
     try {
-      const { data: cd } = await supabase.rpc('get_cost_data' as never, (tenantId ? { p_business: tenantId } : {}) as never);
-      const costData = cd as any;
+      const { data: cd, error: costErr } = await rpcCall('get_cost_data', tenantId ? { p_business: tenantId } : {});
+      const costData = costErr ? null : (cd as any);
       costAccess = !!costData?.allowed;
       if (costAccess && Array.isArray(costData.costs) && costData.costs.length) {
         const globalCost: Record<string, number> = {};
@@ -313,7 +357,7 @@ export const api = {
   },
 
   async saveUser(u: User, password?: string) {
-    const { data: existing } = await supabase.from('users').select('id').eq('id', u.id).maybeSingle();
+    const { data: existing } = await runWithAuthRetry(() => supabase.from('users').select('id').eq('id', u.id).maybeSingle());
     if (!existing) {
       // New employee: login + profile + membership are created together on the server.
       const tenantId = getActiveTenantId();
@@ -323,14 +367,15 @@ export const api = {
         p_business: tenantId, p_login: u.username, p_password: password, p_first: u.firstName, p_last: u.lastName,
         p_role: u.role === 'admin' ? 'admin' : 'cashier', p_branch_ids: u.branchId ? [u.branchId] : [], p_permissions: [],
       });
-      if (error) throw error;
+      if (error) throw dbError(error, 'Could not save user');
       return;
     }
-    const { error } = await supabase.from('users').update({
+    const userRow = {
       email: u.email || '', first_name: u.firstName, last_name: u.lastName, role: u.role,
       branch_id: u.branchId || null, is_active: u.isActive, last_login: u.lastLogin || null, avatar: u.avatar || null,
-    }).eq('id', u.id);
-    if (error) throw error;
+    };
+    const { error } = await runWithAuthRetry(() => supabase.from('users').update(userRow as any).eq('id', u.id));
+    if (error) throw dbError(error, 'Could not save user');
     if (password) {
       const { error: pwErr } = await rpcCall('set_user_password', { p_user_id: u.id, p_new_password: password });
       if (pwErr) throw pwErr;
@@ -340,19 +385,27 @@ export const api = {
   saveCategory: (c: Category) => upsert('categories', categoryToDb(c)),
   saveSupplier: (x: Supplier) => upsert('suppliers', supplierToDb(x)),
   saveCustomer: (x: Customer) => upsert('customers', customerToDb(x)),
-  saveProduct: async (x: Product) => {
+  /**
+   * Saves the product row on the server. Throws only if the product row itself was not saved.
+   * Returns a warning string (never throws) if the product row was saved but the buying cost failed.
+   */
+  saveProduct: async (x: Product): Promise<string | null> => {
     await upsert('products', productToDb(x));
     // Save cost into permission-controlled product_costs (same as web saveProductCost).
     // Only roles with costs.view can read/write product_costs; others never touch it.
     if (costAccess) {
       const tid = getActiveTenantId();
       if (tid) {
-        const { error } = await supabase.from('product_costs').upsert({
+        const costRow = {
           tenant_id: tid, product_id: x.id, branch_id: '', buying_price: Number(x.buyingPrice || 0), updated_at: new Date().toISOString(),
-        } as never);
-        if (error) throw new Error(`Product details were saved, but buying price could not be saved: ${error.message}. Tap Save again to retry (it updates the same product without creating a duplicate).`);
+        } as never;
+        const { error } = await runWithAuthRetry(() => supabase.from('product_costs').upsert(costRow));
+        if (error) {
+          return `Product was saved, but buying price could not be saved: ${normalizeMessage(error)} Tap Save again to retry (updates the same product without creating a duplicate).`;
+        }
       }
     }
+    return null;
   },
   saveStock: (x: BranchStock) => upsert('branch_stock', stockToDb(x)),
   saveMovement: (x: StockMovement) => upsert('stock_movements', movementToDb(x)),
@@ -488,7 +541,7 @@ export const api = {
     const row: Record<string, unknown> = {
       tenant_id: tid,
       product_id: input.productId,
-      barcode: input.barcode.trim(),
+      barcode: normalizeBarcode(input.barcode) || input.barcode.trim(),
       unit_id: input.unitId || null,
       unit_label: input.unitLabel || null,
       is_primary: !!input.isPrimary,
@@ -497,7 +550,7 @@ export const api = {
     // Only pass id on updates of existing rows; new rows use the database default gen_random_uuid()
     // (previously uid('pb') produced non-UUID strings like "pb123..." causing 22P02 failures).
     if (input.id && uuidRe.test(input.id)) row.id = input.id;
-    const { error } = await supabase.from('product_barcodes').upsert(row as never);
+    const { error } = await runWithAuthRetry(() => supabase.from('product_barcodes').upsert(row as never));
     if (error) throw dbError(error, 'Could not save barcode');
   },
   async deleteProductBarcode(id: string) {

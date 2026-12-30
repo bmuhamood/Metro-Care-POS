@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.mctextocr'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.mctextocr"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Bundled (non-thin) ML Kit Latin text recognizer: AAR + text-recognition-bundled-common contain
+  // the Latin model files and libmlkit_google_ocr_pipeline.so inside the APK (no Play Services download).
+  implementation "com.google.mlkit:text-recognition:16.0.1"
+}

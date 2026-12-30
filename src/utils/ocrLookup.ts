@@ -15,8 +15,15 @@ const normalize = (s: string) => String(s || '').toUpperCase().replace(/[^A-Z0-9
 
 function getWorker(): Promise<OcrWorker> {
   if (!workerPromise) {
+    const base = typeof window !== 'undefined' ? window.location.origin : '';
     workerPromise = import('tesseract.js')
-      .then((mod) => mod.createWorker('eng', 1))
+      .then((mod) => mod.createWorker('eng', 1, {
+        workerPath: `${base}/tesseract/worker.min.js`,
+        corePath: `${base}/tesseract`,
+        langPath: `${base}/tesseract`,
+        gzip: false,
+        workerBlobURL: false,
+      } as any))
       .then((w) => {
         (w as any).setParameters({
           tessedit_pageseg_mode: '11', // sparse text

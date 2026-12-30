@@ -23,7 +23,7 @@ interface ProductNameOcrModalProps {
 
 const LOW_LIGHT_AVG = 88; // average 0..255 luma below this turns torch on automatically
 
-export default function ProductNameOcrModal({ currentName = '', onPick, onClose }: ProductNameOcrModalProps) {
+export default function ProductNameOcrModal({ onPick, onClose }: ProductNameOcrModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -44,7 +44,6 @@ export default function ProductNameOcrModal({ currentName = '', onPick, onClose 
   const [candidates, setCandidates] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
-  const [confirmReplace, setConfirmReplace] = useState(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -184,7 +183,6 @@ export default function ProductNameOcrModal({ currentName = '', onPick, onClose 
   const runRecognition = async (canvas: HTMLCanvasElement) => {
     setBusy(true);
     setError('');
-    setConfirmReplace(false);
     setStatusText('Preparing text reader...');
     setProgress(0.02);
     setPreviewUrl(canvas.toDataURL('image/jpeg', 0.85));
@@ -288,7 +286,6 @@ export default function ProductNameOcrModal({ currentName = '', onPick, onClose 
   };
 
   const toggleCandidate = (line: string) => {
-    setConfirmReplace(false);
     const nextSelected = selected.includes(line)
       ? selected.filter((x) => x !== line)
       : [...selected, line];
@@ -301,10 +298,6 @@ export default function ProductNameOcrModal({ currentName = '', onPick, onClose 
     const value = draft.trim().replace(/\s+/g, ' ');
     if (!value) {
       setError('Choose a line or type the product name above first.');
-      return;
-    }
-    if (currentName.trim() && currentName.trim() !== value && !confirmReplace) {
-      setConfirmReplace(true);
       return;
     }
     onPick(value);
@@ -420,7 +413,7 @@ export default function ProductNameOcrModal({ currentName = '', onPick, onClose 
             <input
               type="text"
               value={draft}
-              onChange={(e) => { setDraft(e.target.value); setSelected([]); setConfirmReplace(false); }}
+              onChange={(e) => { setDraft(e.target.value); setSelected([]); }}
               placeholder="Recognized name appears here (you can edit it)"
               className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-sm font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 outline-none"
             />
@@ -454,29 +447,6 @@ export default function ProductNameOcrModal({ currentName = '', onPick, onClose 
             </div>
           )}
 
-          {confirmReplace && (
-            <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-700 rounded-xl p-3">
-              <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
-                Replace current name &quot;{currentName}&quot; with &quot;{draft.trim()}&quot;?
-              </p>
-              <div className="flex gap-2 mt-2">
-                <button
-                  type="button"
-                  onClick={handleUse}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700"
-                >
-                  Yes, replace name
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReplace(false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold"
-                >
-                  Keep current
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-3 bg-slate-50 dark:bg-slate-800">

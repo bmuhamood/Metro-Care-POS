@@ -1,10 +1,12 @@
-// Server-side signed Cloudinary delete endpoint. Requires rotated CLOUDINARY_API_SECRET in env.
+// Server-side signed Cloudinary delete endpoint (Vercel Node serverless handler).
+// Requires rotated CLOUDINARY_API_SECRET in server-only env vars.
 import {
   buildDestroyParams,
   corsHeaders,
+  findMembership,
   hasPermission,
   isUuid,
-  jsonResponse,
+  sendJson,
   signParams,
 } from './_lib/cloudinarySign.mjs';
 
@@ -14,48 +16,49 @@ export default async function handler(req, res) {
     res.status(204).end();
     return;
   }
-  if (req.method !== 'POST') return jsonResponse(405, { error: 'Method not allowed.' });
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
 
   try {
-    const authHeader = String(req.headers?.authorization || '');
-    const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-    if (!token) return jsonResponse(401, { error: 'Your session has expired. Please sign in again.' });
-
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
     const apiKey = process.env.CLOUDINARY_API_KEY || process.env.CLOUDINARY_KEY || process.env.NEXT_PUBLIC_CLOUDINARY_API_KEY;
     const apiSecret = process.env.CLOUDINARY_API_SECRET || process.env.CLOUDINARY_SECRET;
     const missing = [!cloudName && 'CLOUDINARY_CLOUD_NAME', !apiKey && 'CLOUDINARY_API_KEY', !apiSecret && 'CLOUDINARY_API_SECRET'].filter(Boolean);
     if (missing.length) {
       console.warn('[cloudinary-delete] Missing server configuration:', missing.join(', '));
-      return jsonResponse(503, { error: `Image server not configured (missing: ${missing.join(', ')}). Add them in Vercel env vars and redeploy.` });
+      return sendJson(res, 503, { error: `Image server not configured (missing: ${missing.join(', ')}). Add them in Vercel env vars and redeploy.` });
     }
     const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
     if (!supabaseUrl || !anonKey) {
-      return jsonResponse(503, { error: 'Image management is not configured yet. Please contact the platform administrator.' });
+      return sendJson(res, 503, { error: 'Image management is not configured yet. Please contact the platform administrator.' });
     }
 
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const authHeader = String(req.headers?.authorization || '');
+    const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) return sendJson(res, 401, { error: 'Your session has expired. Please sign in again.' });
+
+    let body = req.body || {};
+    if (typeof body === 'string') {
+      try { body = body ? JSON.parse(body) : {}; } catch { return sendJson(res, 400, { error: 'Invalid delete request.' }); }
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return sendJson(res, 400, { error: 'Invalid delete request.' });
+    }
     const tenantId = String(body.tenantId || '');
     const publicId = String(body.publicId || '');
-    if (!isUuid(tenantId)) return jsonResponse(400, { error: 'No active business selected.' });
+    if (!isUuid(tenantId)) return sendJson(res, 400, { error: 'No active business selected.' });
 
     const userRes = await fetch(`${supabaseUrl.replace(/\/+$/, '')}/auth/v1/user`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
     });
-    if (!userRes.ok) return jsonResponse(401, { error: 'Your session has expired. Please sign in again.' });
-    const user = await userRes.json();
-    if (!user?.id) return jsonResponse(401, { error: 'Your session has expired. Please sign in again.' });
+    if (!userRes.ok) return sendJson(res, 401, { error: 'Your session has expired. Please sign in again.' });
+    const user = await userRes.json().catch(() => null);
+    if (!user?.id) return sendJson(res, 401, { error: 'Your session has expired. Please sign in again.' });
 
-    const memRes = await fetch(
-      `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/business_memberships?select=role,permissions,is_active&business_id=eq.${encodeURIComponent(tenantId)}&user_id=eq.${encodeURIComponent(user.id)}&is_active=eq.true&limit=1`,
-      { headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) },
-    );
-    if (!memRes.ok) return jsonResponse(403, { error: 'You do not have permission to manage images for this business.' });
-    const memberships = await memRes.json();
-    if (!hasPermission(memberships[0], 'products.manage')) {
-      return jsonResponse(403, { error: 'You do not have permission to manage images for this business.' });
+    const membership = await findMembership(supabaseUrl, anonKey, token, tenantId);
+    if (!hasPermission(membership ? { ...membership, is_active: true } : null, 'products.manage')) {
+      return sendJson(res, 403, { error: 'You do not have permission to manage images for this business. Ask the business owner to grant Products permission.' });
     }
 
     const params = buildDestroyParams({ tenantId, publicId });
@@ -66,18 +69,23 @@ export default async function handler(req, res) {
     const destroyRes = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/destroy`, {
       method: 'POST',
       body: form,
+      signal: AbortSignal.timeout(10000),
     });
     const destroyJson = await destroyRes.json().catch(() => ({}));
     if (!destroyRes.ok || destroyJson.result !== 'ok') {
       console.warn('[cloudinary-delete]', destroyJson?.result || destroyRes.status);
-      return jsonResponse(502, { error: 'Could not delete the existing image. The product update was not affected.' });
+      return sendJson(res, 502, { error: 'Could not delete the existing image. The product update was not affected.' });
     }
-    return jsonResponse(200, { ok: true });
+    return sendJson(res, 200, { ok: true });
   } catch (e) {
     console.warn('[cloudinary-delete]', e?.message || e);
-    if (/timeout|aborted/i.test(String(e?.message || ''))) {
-      return jsonResponse(504, { error: 'Image server took too long to verify your account. Please try again.' });
+    const msg = String(e?.message || '');
+    if (/Invalid media|does not belong/i.test(msg)) {
+      return sendJson(res, 400, { error: 'That image cannot be deleted.' });
     }
-    return jsonResponse(400, { error: 'Could not delete the existing image.' });
+    if (/timeout|aborted/i.test(msg)) {
+      return sendJson(res, 504, { error: 'Image server took too long to respond. Please try again.' });
+    }
+    return sendJson(res, 400, { error: 'Could not delete the existing image.' });
   }
 }

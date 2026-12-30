@@ -14,6 +14,7 @@ const FORMATS_1D = [
   BarcodeFormat.CODE_39,
   BarcodeFormat.ITF,
   BarcodeFormat.CODABAR,
+  BarcodeFormat.QR_CODE,
 ];
 
 const FAST_HINTS = new Map<DecodeHintType, any>([
@@ -39,6 +40,8 @@ interface Props {
   knownIdentifiers?: Map<string, string>;
   /** Keep camera open for rapid product entry (reports every scanned code). */
   continuous?: boolean;
+  /** Live feedback shown inside the scanner (e.g. "Already saved: ..." during continuous entry). */
+  notice?: string;
 }
 
 interface LowLightCapabilities {
@@ -57,6 +60,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({
   onClose,
   knownIdentifiers,
   continuous = false,
+  notice,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -425,6 +429,11 @@ export const BarcodeScannerModal: React.FC<Props> = ({
         </div>
 
         <div className="px-4 py-3 space-y-3">
+          {notice && (
+            <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/60 text-amber-100 text-xs font-semibold leading-relaxed">
+              {notice}
+            </div>
+          )}
           <div className="flex items-center justify-between text-xs text-slate-300">
             <span>{status}</span>
             {devices.length > 1 && (

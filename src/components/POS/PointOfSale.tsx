@@ -29,6 +29,7 @@ import { PosGuide } from './PosGuide';
 import { printReceipt } from '../../utils/printReceipt';
 import { parseScaleBarcode, gramsToBaseQty } from '../../utils/scaleBarcode';
 import { can } from '../../utils/permissions';
+import { barcodeMatchKeys, barcodesMatch, normalizeBarcode } from '../../utils/barcodeProtocol';
 
 interface CartUnit { id: string; label: string; factor: number; isDefault?: boolean }
 interface CartItem {
@@ -277,7 +278,8 @@ export const PointOfSale: React.FC = () => {
     const matchesSearch =
       product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       product.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      product.barcode.includes(searchTerm);
+      product.barcode.includes(searchTerm) ||
+      (!!normalizeBarcode(searchTerm) && barcodesMatch(product.barcode, normalizeBarcode(searchTerm)));
     return matchesSearch && stock > 0;
   });
 
@@ -437,11 +439,13 @@ export const PointOfSale: React.FC = () => {
     const byCode = new Map<string, Product>();
     const known = new Map<string, string>();
     const add = (key: string, product: Product) => {
-      const norm = key.trim().toLowerCase();
-      if (!norm) return;
-      if (!byCode.has(norm)) byCode.set(norm, product);
+      const rawKey = key.trim().toLowerCase();
+      if (!rawKey) return;
+      for (const k of new Set([rawKey, ...barcodeMatchKeys(key)])) {
+        if (!byCode.has(k)) byCode.set(k, product);
+      }
       const canon = (product.barcode || product.sku || '').trim();
-      const ocrKey = norm.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const ocrKey = normalizeBarcode(rawKey).toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (canon && ocrKey.length >= 5 && !known.has(ocrKey)) known.set(ocrKey, canon);
     };
     for (const p of products) {
@@ -540,14 +544,15 @@ export const PointOfSale: React.FC = () => {
   };
 
   const handleBarcodeScan = async (barcode: string) => {
-    const code = barcode.trim();
-    if (!code) return;
+    const raw = barcode.trim();
+    if (!raw) return;
+    const code = normalizeBarcode(raw) || raw;
     // 1) Package barcodes first - a carton or 500ml bottle can each have its own code
     //    mapped to the right selling unit (and therefore the right stock conversion).
-    let hit = packageBarcodes.find((pb) => pb.barcode === code);
+    let hit = packageBarcodes.find((pb) => barcodesMatch(pb.barcode, code) || barcodesMatch(pb.barcode, raw));
     if (!hit) {
       const fresh = await loadPackageBarcodes();
-      hit = fresh.find((pb) => pb.barcode === code);
+      hit = fresh.find((pb) => barcodesMatch(pb.barcode, code) || barcodesMatch(pb.barcode, raw));
     }
     if (hit) {
       const product = products.find((p) => p.id === hit.productId && p.isActive);
@@ -570,7 +575,9 @@ export const PointOfSale: React.FC = () => {
     }
     // 2) Cached/indexed primary barcode, SKU, or OCR-matched product identifier.
     //    The matched product's existing SKU is read directly and never overwritten.
-    const product = productIndex.byCode.get(code.toLowerCase());
+    const product = productIndex.byCode.get(code.toLowerCase())
+      || productIndex.byCode.get(raw.toLowerCase())
+      || products.find((p) => barcodesMatch(p.barcode, code));
     if (product && product.isActive) {
       const unit = unitsOf(product).find((x) => x.isDefault) || unitsOf(product)[0];
       if (cart.some((i) => i.lineId === `${product.id}:${unit.id}`)) {

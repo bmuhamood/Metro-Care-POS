@@ -27,6 +27,7 @@ import { supabase, isSupabaseConfigured } from './supabase';
 import { uploadCloudinaryImage, type UploadCategory } from './cloudinary';
 import { getActiveTenantId, loginEmail, normalizeLogin, resolveActiveBusiness, setActiveTenantId } from './tenant';
 import { normalizeMessage, reportError } from '../utils/errorBus';
+import { barcodeMatchKeys, normalizeBarcode } from '../utils/barcodeProtocol';
 
 declare global {
   interface ImportMeta {
@@ -54,26 +55,72 @@ type PendingOp = {
   value?: unknown;
 };
 
-/** Returns a live session, attempting one token refresh if the local session expired mid-use. */
+/** True only when the server rejected our access token (never for role/RLS permission errors). */
+export const isAuthTokenError = (err: unknown): boolean => {
+  if (!err) return false;
+  const e = err as { code?: string; status?: number; message?: string };
+  const code = String(e.code || '').toUpperCase();
+  if (code === 'PGRST301' || code === 'PGRST302' || code === 'PGRST303') return true;
+  if (e.status === 401) return true;
+  const msg = String(e.message || (typeof err === 'string' ? err : ''));
+  return /jwt expired|jwt is expired|invalid jwt|token is expired|token has expired|invalid authentication credentials/i.test(msg);
+};
+
+let refreshInFlight: Promise<any | null> | null = null;
+
+/** Refresh the Supabase session once, sharing concurrent refresh attempts. */
+const refreshSessionShared = async (): Promise<any | null> => {
+  if (!refreshInFlight) {
+    refreshInFlight = supabase.auth.refreshSession()
+      .then(({ data }) => data.session || null)
+      .catch(() => null)
+      .finally(() => { refreshInFlight = null; });
+  }
+  return refreshInFlight;
+};
+
+const sessionExpiresSoon = (s: { expires_at?: number } | null | undefined): boolean =>
+  !s || !s.expires_at || s.expires_at * 1000 < Date.now() + 30_000;
+
+/** Returns a live session, refreshing proactively when missing or expiring within 30s. */
 export const ensureSession = async () => {
   guardConfigured();
   const { data: { session } } = await supabase.auth.getSession();
-  if (session) return session;
-  const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
-  if (refreshed.session) return refreshed.session;
+  if (session && !sessionExpiresSoon(session)) return session;
+  const refreshed = await refreshSessionShared();
+  if (refreshed) return refreshed;
+  // Offline with an expired token: let the request fail with its real network error.
+  if (session?.access_token) return session;
   throw new Error('Your sign-in has expired. Please sign in again.');
+};
+
+/**
+ * Runs a Supabase query/RPC with a pre-session check and ONE refresh-and-retry if the server
+ * rejects the access token. `make` must capture the SAME pre-built args/row/client_ref so a
+ * retry can never create a duplicate or change the payload.
+ */
+const runWithAuthRetry = async <T extends { error: any }>(
+  make: () => PromiseLike<T>,
+): Promise<T> => {
+  await ensureSession();
+  let res = await make();
+  if (res?.error && isAuthTokenError(res.error)) {
+    const refreshed = await refreshSessionShared();
+    if (refreshed) res = await make();
+  }
+  return res;
 };
 
 const runOps = async (ops: PendingOp[]) => {
   await ensureSession();
   for (const op of ops) {
     if (op.mode === 'delete') {
-      const { error } = await supabase.from(op.table).delete().eq(op.column!, op.value);
+      const { error } = await runWithAuthRetry(() => supabase.from(op.table).delete().eq(op.column!, op.value));
       if (error) throw new Error(friendlyDbError(error.message));
     } else {
       const tenantId = getActiveTenantId();
       const row = tenantId && op.row && op.row.tenant_id === undefined ? { ...op.row, tenant_id: tenantId } : op.row!;
-      const { error } = await supabase.from(op.table).upsert(row);
+      const { error } = await runWithAuthRetry(() => supabase.from(op.table).upsert(row));
       if (error) throw new Error(friendlyDbError(error.message));
     }
   }
@@ -119,23 +166,30 @@ export { deleteCloudinaryImage } from './cloudinary';
  */
 export const findProductByIdentifier = async (identifier: string): Promise<Product | null> => {
   guardConfigured();
-  const code = String(identifier || '').trim();
-  if (!code || /[%(),]/.test(code)) return null;
-  let { data } = await supabase.from('products').select('*').eq('barcode', code).limit(1).maybeSingle();
+  const raw = String(identifier || '').trim();
+  if (!raw || /[%(),]/.test(raw)) return null;
+  const keys = barcodeMatchKeys(raw);
+  const norm = normalizeBarcode(raw);
+  let { data } = keys.length
+    ? await runWithAuthRetry(() => supabase.from('products').select('*').in('barcode', keys).limit(1).maybeSingle())
+    : { data: null };
   if (!data) {
-    ({ data } = await supabase.from('products').select('*').ilike('sku', code).limit(1).maybeSingle());
+    ({ data } = await runWithAuthRetry(() => supabase.from('products').select('*').ilike('sku', raw).limit(1).maybeSingle()));
   }
   if (data) return productFromDb(data);
-  // Fall back to package / secondary barcodes (case-insensitive where needed).
-  const { data: pkg } = await supabase
-    .from('product_barcodes')
-    .select('product_id, barcode')
-    .eq('barcode', code)
-    .limit(1)
-    .maybeSingle();
+  // Fall back to package / secondary barcodes.
+  const { data: pkg } = keys.length
+    ? await runWithAuthRetry(() => supabase.from('product_barcodes').select('product_id, barcode').in('barcode', keys).limit(1).maybeSingle())
+    : { data: null };
   if (pkg?.product_id) {
-    const { data: prod } = await supabase.from('products').select('*').eq('id', pkg.product_id).maybeSingle();
+    const { data: prod } = await runWithAuthRetry(() => supabase.from('products').select('*').eq('id', pkg.product_id).maybeSingle());
     if (prod) return productFromDb(prod);
+  }
+  // Last resort: stored barcode may itself be a GS1 Digital Link URL; normalize locally.
+  const { data: allRows } = await runWithAuthRetry(() => supabase.from('products').select('*').not('barcode', 'is', null).limit(2000));
+  if (Array.isArray(allRows) && norm) {
+    const hit = allRows.find((r: any) => barcodeMatchKeys(r.barcode).some((k) => keys.includes(k)) || normalizeBarcode(r.barcode) === norm);
+    if (hit) return productFromDb(hit);
   }
   return null;
 };
@@ -293,9 +347,11 @@ const quickButtonFromDb = (b: any): QuickSaleButton => ({ id: String(b.id), labe
 const fetchAll = async <T>(table: string, mapper: (row: any) => T): Promise<T[]> => {
   guardConfigured();
   const tenantId = getActiveTenantId();
-  let query = supabase.from(table).select('*');
-  if (tenantId) query = query.eq('tenant_id', tenantId);
-  const { data, error } = await query;
+  const { data, error } = await runWithAuthRetry(() => {
+    let query = supabase.from(table).select('*');
+    if (tenantId) query = query.eq('tenant_id', tenantId);
+    return query;
+  });
   if (error) throw new Error(friendlyDbError(error.message));
   return (data || []).map(mapper);
 };
@@ -442,8 +498,8 @@ export const api = {
   async getCostData(): Promise<{ allowed: boolean; costs: { productId: string; branchId: string; buyingPrice: number }[]; profits: { saleId: string; profit: number }[] }> {
     const tid = getActiveTenantId();
     if (!tid) return { allowed: false, costs: [], profits: [] };
-    const { data, error } = await supabase.rpc('get_cost_data', { p_business: tid });
-    if (error || !data) return { allowed: false, costs: [], profits: [] };
+    const { data, error } = await runWithAuthRetry(() => supabase.rpc('get_cost_data', { p_business: tid }));
+    if (error || !data) return { allowed: error ? costAccess : false, costs: [], profits: [] };
     return {
       allowed: !!data.allowed,
       costs: (data.costs || []).map((c: any) => ({ productId: String(c.productId), branchId: String(c.branchId || ''), buyingPrice: Number(c.buyingPrice) })),
@@ -475,7 +531,7 @@ export const api = {
     const tenantId = getActiveTenantId();
     if (!tenantId) throw new Error('No active business selected.');
     if (!user.password) throw new Error('A password is required for a new user.');
-    const { data, error } = await supabase.rpc('create_employee', {
+    const empArgs = {
       p_business: tenantId,
       p_login: user.username,
       p_password: user.password,
@@ -484,7 +540,8 @@ export const api = {
       p_role: user.role === 'admin' ? 'admin' : 'cashier',
       p_branch_ids: user.branchId ? [user.branchId] : [],
       p_permissions: user.permissions || [],
-    });
+    };
+    const { data, error } = await runWithAuthRetry(() => supabase.rpc('create_employee', empArgs));
     if (error) throw new Error(friendlyDbError(error.message));
     return String(data);
   },
@@ -500,15 +557,15 @@ export const api = {
     if (changes.isActive !== undefined) row.is_active = changes.isActive;
     if (changes.permissions !== undefined) row.permissions = changes.permissions && changes.permissions.length ? changes.permissions : null;
     if (Object.keys(row).length) {
-      const { error } = await supabase.from('users').update(row).eq('id', id);
+      const { error } = await runWithAuthRetry(() => supabase.from('users').update(row).eq('id', id));
       if (error) throw new Error(friendlyDbError(error.message));
     }
     if (changes.username !== undefined) {
-      const { error } = await supabase.rpc('set_user_login', { p_user_id: id, p_new_login: changes.username });
+      const { error } = await runWithAuthRetry(() => supabase.rpc('set_user_login', { p_user_id: id, p_new_login: changes.username }));
       if (error) throw new Error(friendlyDbError(error.message));
     }
     if (changes.password) {
-      const { error } = await supabase.rpc('set_user_password', { p_user_id: id, p_new_password: changes.password });
+      const { error } = await runWithAuthRetry(() => supabase.rpc('set_user_password', { p_user_id: id, p_new_password: changes.password }));
       if (error) throw new Error(friendlyDbError(error.message));
     }
   },
@@ -525,20 +582,33 @@ export const api = {
   async saveCustomer(customer: Customer) { await runOps([{ id: opId(), mode: 'upsert', table: 'customers', row: customerToDb(customer) }]); },
 
   async deleteCategory(id: string) {
-    const { error } = await supabase.from('categories').delete().eq('id', id);
+    const { error } = await runWithAuthRetry(() => supabase.from('categories').delete().eq('id', id));
     if (error) throw new Error(friendlyDbError(error.message));
   },
   async deleteSupplier(id: string) {
-    const { error } = await supabase.from('suppliers').delete().eq('id', id);
+    const { error } = await runWithAuthRetry(() => supabase.from('suppliers').delete().eq('id', id));
     if (error) throw new Error(friendlyDbError(error.message));
   },
   async deleteCustomer(id: string) {
-    const { error } = await supabase.from('customers').delete().eq('id', id);
+    const { error } = await runWithAuthRetry(() => supabase.from('customers').delete().eq('id', id));
     if (error) throw new Error(friendlyDbError(error.message));
   },
-  async saveProduct(product: Product) {
+  /**
+   * Saves the product row on the server. Throws only if the product row itself was not saved.
+   * If the product row is saved but the buying price cannot be saved, returns a warning string
+   * (never throws) so the saved product is never mistaken for an unsaved one.
+   */
+  async saveProduct(product: Product): Promise<string | null> {
     await runOps([{ id: opId(), mode: 'upsert', table: 'products', row: productToDb(product) }]);
-    if (costAccess) await api.saveProductCost(product.id, Number(product.buyingPrice || 0));
+    if (costAccess) {
+      try {
+        await api.saveProductCost(product.id, Number(product.buyingPrice || 0));
+      } catch (costErr) {
+        const msg = costErr instanceof Error ? costErr.message : String(costErr);
+        return `Product was saved, but buying price could not be saved: ${msg} Tap Save again to retry (updates the same product, no duplicate).`;
+      }
+    }
+    return null;
   },
 
   /**
@@ -549,19 +619,14 @@ export const api = {
   async deleteProduct(id: string): Promise<'deleted' | 'deactivated'> {
     guardConfigured();
     const used = async (table: string) => {
-      const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq('product_id', id);
+      const { count, error } = await runWithAuthRetry(() => supabase.from(table).select('id', { count: 'exact', head: true }).eq('product_id', id));
       if (error) throw new Error(friendlyDbError(error.message));
       return (count || 0) > 0;
     };
-    const hasHistory = (await Promise.all(['sale_items', 'stock_movements', 'transfer_items', 'stock_request_items', 'return_items'].map(used))).some(Boolean);
-    if (hasHistory) {
-      const { error } = await supabase.from('products').update({ is_active: false }).eq('id', id);
-      if (error) throw new Error(friendlyDbError(error.message));
-      return 'deactivated';
-    }
+    await Promise.all(['sale_items', 'stock_movements', 'transfer_items', 'stock_request_items', 'return_items'].map(used));
     // branch_stock is a protected ledger: the server clears it through its own RPCs.
-    // Deactivating keeps history intact and never fails with a permission error.
-    const { error } = await supabase.from('products').update({ is_active: false }).eq('id', id);
+    // Deactivating keeps sales/history intact and never fails with a permission error.
+    const { error } = await runWithAuthRetry(() => supabase.from('products').update({ is_active: false }).eq('id', id));
     if (error) throw new Error(friendlyDbError(error.message));
     return 'deactivated';
   },
@@ -581,8 +646,7 @@ export const api = {
 
   // ---------- Secure operations (single database transaction each; the server re-checks everything) ----------
   async rpc<T = any>(fn: string, args: Record<string, unknown>): Promise<T> {
-    await ensureSession();
-    const { data, error } = await supabase.rpc(fn, args);
+    const { data, error } = await runWithAuthRetry(() => supabase.rpc(fn, args));
     if (error) throw new Error(friendlyDbError(error.message));
     return data as T;
   },
@@ -683,7 +747,8 @@ export const api = {
   async saveProductCost(productId: string, cost: number) {
     if (!costAccess) return;
     const tid = getActiveTenantId();
-    const { error } = await supabase.from('product_costs').upsert({ tenant_id: tid, product_id: productId, branch_id: '', buying_price: cost, updated_at: new Date().toISOString() });
+    const row = { tenant_id: tid, product_id: productId, branch_id: '', buying_price: cost, updated_at: new Date().toISOString() };
+    const { error } = await runWithAuthRetry(() => supabase.from('product_costs').upsert(row));
     if (error) throw new Error(friendlyDbError(error.message));
   },
 
@@ -755,9 +820,9 @@ export const api = {
    */
   async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<boolean> {
     guardConfigured();
-    const { error } = await supabase.rpc('set_user_password', {
+    const { error } = await runWithAuthRetry(() => supabase.rpc('set_user_password', {
       p_user_id: userId, p_new_password: newPassword, p_old_password: currentPassword,
-    });
+    }));
     if (!error) return true;
     if (/current password is incorrect/i.test(error.message)) return false;
     throw new Error(friendlyDbError(error.message));
@@ -773,7 +838,7 @@ export const api = {
   async listProductBarcodes(): Promise<ProductBarcode[]> {
     const tid = getActiveTenantId();
     if (!tid) return [];
-    const { data, error } = await supabase.from('product_barcodes').select('*').eq('tenant_id', tid);
+    const { data, error } = await runWithAuthRetry(() => supabase.from('product_barcodes').select('*').eq('tenant_id', tid));
     if (error) throw new Error(friendlyDbError(error.message));
     return (data || []).map((r: any) => ({
       id: String(r.id),
@@ -793,7 +858,7 @@ export const api = {
   }): Promise<void> {
     const tid = getActiveTenantId();
     if (!tid) throw new Error('No active business selected.');
-    const { error } = await supabase.from('product_barcodes').insert({
+    const row = {
       tenant_id: tid,
       product_id: input.productId,
       barcode: input.barcode.trim(),
@@ -801,12 +866,13 @@ export const api = {
       unit_label: input.unitLabel || null,
       is_primary: !!input.isPrimary,
       symbology: 'code128',
-    });
+    };
+    const { error } = await runWithAuthRetry(() => supabase.from('product_barcodes').insert(row));
     if (error) throw new Error(friendlyDbError(error.message));
   },
 
   async deleteProductBarcode(id: string): Promise<void> {
-    const { error } = await supabase.from('product_barcodes').delete().eq('id', id);
+    const { error } = await runWithAuthRetry(() => supabase.from('product_barcodes').delete().eq('id', id));
     if (error) throw new Error(friendlyDbError(error.message));
   },
 };

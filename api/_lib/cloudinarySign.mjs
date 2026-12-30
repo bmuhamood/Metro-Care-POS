@@ -80,6 +80,40 @@ export function corsHeaders() {
   };
 }
 
-export function jsonResponse(status, body) {
-  return new Response(JSON.stringify(body), { status, headers: corsHeaders() });
+/**
+ * Vercel Node serverless functions MUST write to `res` (never return a Web Response —
+ * returning a Response leaves the Node response open and hangs the request until timeout).
+ */
+export function sendJson(res, status, body) {
+  for (const [k, v] of Object.entries(corsHeaders())) res.setHeader(k, v);
+  if (typeof res.status === 'function') {
+    const r = res.status(status);
+    if (r && typeof r.json === 'function') return r.json(body);
+  }
+  res.statusCode = status;
+  res.end(JSON.stringify(body));
+}
+
+/**
+ * Read the caller's active membership + permissions through SECURITY DEFINER RPC `my_businesses`.
+ * Direct SELECT on business_memberships is blocked by RLS (returns []) even for the business owner.
+ * `my_businesses` also only returns active memberships of active businesses.
+ */
+export async function findMembership(supabaseUrl, anonKey, token, tenantId) {
+  const base = String(supabaseUrl || '').replace(/\/+$/, '');
+  const res = await fetch(`${base}/rest/v1/rpc/my_businesses`, {
+    method: 'POST',
+    headers: {
+      apikey: anonKey,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: '{}',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) return null;
+  const rows = await res.json().catch(() => []);
+  if (!Array.isArray(rows)) return null;
+  return rows.find((r) => String(r?.business_id || '') === String(tenantId || '')) || null;
 }

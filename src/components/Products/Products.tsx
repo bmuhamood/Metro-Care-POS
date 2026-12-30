@@ -1,4 +1,4 @@
-import React, { useState, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   Plus,
   Edit2,
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, snapQty } from '../../data/seedData';
-import { Product, ProductSellingUnit, ProductPurchaseUnit } from '../../types';
+import { Product, ProductBarcode, ProductSellingUnit, ProductPurchaseUnit } from '../../types';
 import { UnitsEditor } from './UnitsEditor';
 import { generateInternalCode } from '../../utils/barcode';
 import { printBarcodeLabels } from '../../utils/printBarcodeLabels';
@@ -32,6 +32,7 @@ import { ProductBulkImport } from './ProductBulkImport';
 import { ProductCameraCapture } from './ProductCameraCapture';
 import ProductNameOcrModal from './ProductNameOcrModal';
 import { can } from '../../utils/permissions';
+import { barcodesMatch, isSkuConflictError, normalizeBarcode } from '../../utils/barcodeProtocol';
 
 interface QuickScanRow {
   id: string;
@@ -74,11 +75,17 @@ export const Products: React.FC = () => {
   const [confirmActivateId, setConfirmActivateId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
+  const skuAutoRef = useRef(true);
+  const [quickBannerTone, setQuickBannerTone] = useState<'error' | 'warn'>('error');
   const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
   const [showQuickScan, setShowQuickScan] = useState(false);
   const [showQuickTable, setShowQuickTable] = useState(false);
   const [quickRows, setQuickRows] = useState<QuickScanRow[]>([]);
   const [quickFound, setQuickFound] = useState<Product | null>(null);
+  const [packageBarcodes, setPackageBarcodes] = useState<ProductBarcode[]>([]);
+  useEffect(() => {
+    api.listProductBarcodes().then(setPackageBarcodes).catch(() => {});
+  }, []);
   const [quickSaving, setQuickSaving] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [quickBanner, setQuickBanner] = useState('');
@@ -183,6 +190,7 @@ export const Products: React.FC = () => {
   const openModal = (product?: Product) => {
     setFormError('');
     setQuickFound(null);
+    skuAutoRef.current = !product;
     setDraftProductId(product ? product.id : `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
     if (product) {
       setEditingProduct(product);
@@ -260,13 +268,16 @@ export const Products: React.FC = () => {
   };
 
   const findProductByCode = (code: string): Product | undefined => {
-    const key = code.toLowerCase();
-    return products.find((p) => p.barcode.toLowerCase() === key || p.sku.toLowerCase() === key);
+    const key = code.trim().toLowerCase();
+    if (!key) return undefined;
+    const pkgHit = packageBarcodes.find((b) => barcodesMatch(b.barcode, code));
+    if (pkgHit) return products.find((p) => p.id === pkgHit.productId);
+    return products.find((p) => (p.barcode && barcodesMatch(p.barcode, code)) || p.sku.toLowerCase() === key);
   };
 
   /** Fast entry: each camera scan fills one row (barcode + unique SKU) without internet. */
   const handleQuickScan = (raw: string) => {
-    const code = raw.trim();
+    const code = normalizeBarcode(raw) || raw.trim();
     if (!code) return;
     const matched = findProductByCode(code);
     if (matched) {
@@ -277,7 +288,7 @@ export const Products: React.FC = () => {
     setQuickFound(null);
     setFormError('');
     setQuickRows((rows) => {
-      if (rows.some((r) => r.barcode.toLowerCase() === code.toLowerCase())) return rows;
+      if (rows.some((r) => barcodesMatch(r.barcode, code))) return rows;
       const used = [...products.map((p) => p.sku), ...rows.map((r) => r.sku)];
       const last = rows[rows.length - 1];
       return [...rows, {
@@ -296,13 +307,20 @@ export const Products: React.FC = () => {
   const saveQuickRows = async () => {
     const ready = quickRows.filter((r) => r.name.trim());
     setQuickBanner('');
+    setFormError('');
     if (!ready.length) {
+      setQuickBannerTone('error');
       setQuickBanner('Enter a product name for at least one scanned item.');
       return;
     }
     setQuickSaving(true);
+    const freshPkg = await api.listProductBarcodes().catch(() => packageBarcodes);
+    setPackageBarcodes(freshPkg);
     const seenSku = new Set(products.map((p) => p.sku.toLowerCase()));
-    const seenBarcode = new Set(products.map((p) => p.barcode.toLowerCase()).filter(Boolean));
+    const seenBarcodes: string[] = [
+      ...products.map((p) => p.barcode).filter(Boolean),
+      ...freshPkg.map((b) => b.barcode).filter(Boolean),
+    ];
     const seenName = new Set(products.map((p) => p.name.toLowerCase()));
     const errs: Record<string, string> = {};
     const failed: string[] = [];
@@ -312,21 +330,24 @@ export const Products: React.FC = () => {
     const branchId = currentUser?.branchId || branches[0]?.id || '';
     for (const r of ready) {
       const name = r.name.trim();
-      const sku = r.sku.trim() || generateUniqueSku(seenSku);
-      const code = r.barcode.trim();
+      let sku = r.sku.trim() || generateUniqueSku(seenSku);
+      const code = normalizeBarcode(r.barcode) || r.barcode.trim();
       if (!code) {
         errs[r.id] = 'Barcode is required for a scanned row.';
         failed.push(`${sku}: missing barcode`);
         continue;
       }
-      if (seenSku.has(sku.toLowerCase()) || seenBarcode.has(code.toLowerCase()) || seenName.has(name.toLowerCase())) {
+      if (seenSku.has(sku.toLowerCase()) || seenBarcodes.some((b) => barcodesMatch(b, code)) || seenName.has(name.toLowerCase())) {
         errs[r.id] = 'Duplicate name, SKU or barcode — change it or open the existing product.';
         failed.push(`${code}: duplicate`);
         continue;
       }
       let productSaved = false;
       try {
-        const product: Product = {
+        // SKUs in fast-entry rows are generated by us (never typed manually), so a rare
+        // cross-device collision can safely regenerate once with the same product id.
+        const autoSku = true;
+        let product: Product = {
           id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name, sku, barcode: code,
           categoryId: r.categoryId || '', supplierId: '',
@@ -340,13 +361,29 @@ export const Products: React.FC = () => {
           baseUnit: 'piece',
           sellingUnits: [], purchaseUnits: [],
         };
-        await api.saveProduct(product);
+        let costWarning: string | null = null;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            costWarning = await api.saveProduct(product);
+            break;
+          } catch (saveErr) {
+            // Only brand-new auto-generated SKUs that collide with a SKU created on another device get 1 retry.
+            if (attempt === 0 && autoSku && isSkuConflictError(saveErr)) {
+              sku = generateUniqueSku([...seenSku, sku]);
+              product = { ...product, sku };
+              upQuickRow(r.id, { sku });
+              continue;
+            }
+            throw saveErr;
+          }
+        }
         productSaved = true;
         succeededIds.add(r.id);
         seenSku.add(sku.toLowerCase());
-        seenBarcode.add(code.toLowerCase());
+        seenBarcodes.push(code);
         seenName.add(name.toLowerCase());
         ok++;
+        if (costWarning) warnings.push(`${name}: ${costWarning}`);
         const qty = snapQty(Number(r.stockQty)) || 0;
         if (qty > 0 && branchId) {
           await api.adjustStock({ branchId, productId: product.id, mode: 'opening', qty, reason: 'Initial stock from fast camera entry' });
@@ -368,6 +405,7 @@ export const Products: React.FC = () => {
     const parts: string[] = [];
     if (failed.length) parts.push(`${failed.length} item(s) not saved — fix the highlighted rows and save again:\n${failed.slice(0, 6).join('\n')}`);
     if (warnings.length) parts.push(warnings.slice(0, 6).join('\n'));
+    setQuickBannerTone(failed.length ? 'error' : 'warn');
     setQuickBanner(parts.join('\n\n'));
     if (ok > 0) notifySuccess(`Saved ${ok} product${ok === 1 ? '' : 's'}.`, 'Fast scan entry');
   };
@@ -400,7 +438,7 @@ export const Products: React.FC = () => {
     // Never overwrite an existing product's SKU; auto-generate a tenant-unique one when blank.
     const sku = formData.sku.trim()
       || (editingProduct ? editingProduct.sku : generateUniqueSku(products.map((p) => p.sku)));
-    const barcode = formData.barcode.trim();
+    const barcode = normalizeBarcode(formData.barcode) || formData.barcode.trim();
     if (!formData.name.trim()) {
       setFormError('Product name is required.');
       return;
@@ -412,11 +450,26 @@ export const Products: React.FC = () => {
       setFormError(`SKU "${sku}" is already used by another product. Please use a different SKU.`);
       return;
     }
-    const barcodeCollision = products.some(
-      (p) => p.id !== editingId && p.barcode === barcode && barcode !== ''
+    const freshPkg = await api.listProductBarcodes().catch(() => packageBarcodes);
+    setPackageBarcodes(freshPkg);
+    const barcodeCollision = !!barcode && (
+      products.some((p) => p.id !== editingId && !!p.barcode && barcodesMatch(p.barcode, barcode)) ||
+      freshPkg.some((pb) => pb.productId !== editingId && barcodesMatch(pb.barcode, barcode))
     );
-    if (barcodeCollision) {
-      setFormError(`Barcode "${barcode}" is already used by another product. Please use a different barcode.`);
+    const collidingProduct = barcode
+      ? products.find((p) => p.id !== editingId && (
+        (!!p.barcode && barcodesMatch(p.barcode, barcode)) ||
+        freshPkg.some((pb) => pb.productId === p.id && barcodesMatch(pb.barcode, barcode))
+      ))
+      : undefined;
+    if (collidingProduct || barcodeCollision) {
+      if (collidingProduct) {
+        setQuickFound(collidingProduct);
+        setFormError(`Barcode "${barcode}" already belongs to ${collidingProduct.name} (SKU ${collidingProduct.sku}). Tap Open product to edit it, or scan/type a different barcode.`);
+      } else {
+        setQuickFound(null);
+        setFormError(`Barcode "${barcode}" is already used by another product. Please use a different barcode.`);
+      }
       return;
     }
 
@@ -466,29 +519,47 @@ export const Products: React.FC = () => {
 
     setSavingProduct(true);
     let productSaved = false;
+    let finalSku = sku;
+    const skuIsAuto = !editingProduct && skuAutoRef.current;
     try {
-      if (editingProduct) {
-        await updateProduct(editingProduct.id, cleanData);
-        productSaved = true;
-      } else {
-        await addProduct(newProduct, {
-          branchId: formData.initialBranchId || currentUser?.branchId || branches[0]?.id || '',
-          quantity: initialQty,
-        });
-        productSaved = true;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          if (editingProduct) {
+            await updateProduct(editingProduct.id, cleanData);
+          } else {
+            await addProduct({ ...newProduct, sku: finalSku }, {
+              branchId: formData.initialBranchId || currentUser?.branchId || branches[0]?.id || '',
+              quantity: initialQty,
+            });
+          }
+          productSaved = true;
+          break;
+        } catch (saveErr) {
+          if (!editingProduct && attempt === 0 && skuIsAuto && isSkuConflictError(saveErr)) {
+            finalSku = generateUniqueSku([...products.map((p) => p.sku), finalSku]);
+            setFormData((prev) => ({ ...prev, sku: finalSku }));
+            continue;
+          }
+          throw saveErr;
+        }
       }
       if (Object.keys(pricesToSave).length > 0) {
         await saveBranchPrices(productId, pricesToSave);
       }
       setShowModal(false);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not save product. Please try again.';
+      const rawMsg = err instanceof Error ? err.message : 'Could not save product. Please try again.';
+      const msg = productSaved && !rawMsg.startsWith('Product was saved')
+        ? `Product was saved, but extra details could not be saved: ${rawMsg}`
+        : rawMsg;
       setFormError(msg);
       // If the product itself reached the server, switch to edit mode so retry updates it
       // instead of inserting a second product with the same SKU/barcode.
       if (!editingProduct && (productSaved || msg.startsWith('Product was saved'))) {
-        setEditingProduct(newProduct);
-        setFormData((prev) => ({ ...prev, initialStock: 0 }));
+        setEditingProduct({ ...newProduct, sku: finalSku });
+        setFormData((prev) => ({ ...prev, sku: finalSku, initialStock: 0 }));
+      } else if (editingProduct && msg.startsWith('Product was saved')) {
+        setFormData((prev) => ({ ...prev, sku: finalSku }));
       }
     } finally {
       setSavingProduct(false);
@@ -642,7 +713,7 @@ export const Products: React.FC = () => {
             </button>
             {quickRows.length > 0 && (
               <button
-                onClick={() => { setQuickBanner(''); setShowQuickTable(true); }}
+                onClick={() => { setQuickBanner(''); setFormError(''); setShowQuickTable(true); }}
                 className="flex items-center gap-2 px-4 py-2 bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 rounded-lg transition-colors font-semibold"
               >
                 <Camera size={18} />
@@ -650,7 +721,7 @@ export const Products: React.FC = () => {
               </button>
             )}
             <button
-              onClick={() => setShowQuickScan(true)}
+              onClick={() => { setFormError(''); setQuickBanner(''); setShowQuickScan(true); }}
               title="Scan barcodes one after another to fill product details automatically"
               className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-700 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-slate-600 text-emerald-700 dark:text-emerald-300 rounded-lg transition-colors font-semibold"
             >
@@ -910,6 +981,19 @@ export const Products: React.FC = () => {
               </div>
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              {formError && (
+                <div className={`px-4 py-2.5 rounded-lg text-sm flex items-center justify-between gap-3 border ${
+                  formError.startsWith('Product was saved') || formError.startsWith('Already saved') || formError.startsWith('Product saved')
+                    ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
+                    : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-600 dark:text-red-400'
+                }`}>
+                  <span>{formError}</span>
+                  {quickFound && (
+                    <button type="button" onClick={() => { const p = quickFound; setQuickFound(null); setShowModal(false); openModal(p); }}
+                      className="px-3 py-1 rounded-lg bg-amber-600 text-white font-semibold shrink-0">Open product</button>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -995,9 +1079,10 @@ export const Products: React.FC = () => {
                     type="text"
                     placeholder="Auto-generated"
                     value={formData.sku}
-                    onChange={(e) =>
-                      setFormData({ ...formData, sku: e.target.value })
-                    }
+                    onChange={(e) => {
+                      skuAutoRef.current = false;
+                      setFormData({ ...formData, sku: e.target.value });
+                    }}
                     className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none"
                   />
                 </div>
@@ -1277,7 +1362,11 @@ export const Products: React.FC = () => {
                 )}
               </div>
               {formError && (
-                <div className="px-4 py-2.5 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-600 dark:text-red-400 flex items-center justify-between gap-3">
+                <div className={`px-4 py-2.5 rounded-lg text-sm flex items-center justify-between gap-3 border ${
+                  formError.startsWith('Product was saved') || formError.startsWith('Already saved') || formError.startsWith('Product saved')
+                    ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
+                    : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-600 dark:text-red-400'
+                }`}>
                   <span>{formError}</span>
                   {quickFound && (
                     <button type="button" onClick={() => { const p = quickFound; setQuickFound(null); setShowModal(false); openModal(p); }}
@@ -1345,12 +1434,12 @@ export const Products: React.FC = () => {
         <Suspense fallback={null}>
           <BarcodeScannerModal
             onDetected={(code) => {
-              const value = code.trim();
+              const value = normalizeBarcode(code) || code.trim();
               if (quickScanRowId) {
                 const targetId = quickScanRowId;
                 setQuickScanRowId(null);
-                const match = products.find((p) => p.barcode.toLowerCase() === value.toLowerCase());
-                const dupRow = quickRows.find((r) => r.id !== targetId && r.barcode.toLowerCase() === value.toLowerCase());
+                const match = findProductByCode(value);
+                const dupRow = quickRows.find((r) => r.id !== targetId && barcodesMatch(r.barcode, value));
                 if (match) {
                   setQuickFound(match);
                   setQuickBanner(`Barcode "${value}" already belongs to ${match.name} (SKU ${match.sku}). Open it from the product list instead of creating a duplicate.`);
@@ -1362,8 +1451,8 @@ export const Products: React.FC = () => {
                 setShowBarcodeScanner(false);
                 return;
               }
-              const match = products.find((p) => p.barcode.toLowerCase() === value.toLowerCase() && p.id !== editingProduct?.id);
-              if (match) {
+              const match = findProductByCode(value);
+              if (match && match.id !== editingProduct?.id) {
                 // Manufacturer barcode belongs to an existing product: keep its SKU untouched.
                 setQuickFound(match);
                 setFormError(`Barcode "${value}" belongs to ${match.name} (SKU ${match.sku}). Its existing SKU is preserved.`);
@@ -1400,8 +1489,10 @@ export const Products: React.FC = () => {
           <BarcodeScannerModal
             continuous
             onDetected={handleQuickScan}
+            notice={formError || undefined}
             onClose={() => {
               setShowQuickScan(false);
+              setFormError('');
               if (quickRows.length > 0) setShowQuickTable(true);
             }}
             knownIdentifiers={knownIdentifiers}
@@ -1530,9 +1621,18 @@ export const Products: React.FC = () => {
                   </table>
                 </div>
               )}
-              {quickBanner && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 text-xs sm:text-sm font-medium text-rose-700 dark:text-rose-300 whitespace-pre-line">
-                  {quickBanner}
+              {(quickBanner || formError) && (
+                <div className={`p-3 rounded-xl border text-xs sm:text-sm font-medium whitespace-pre-line ${
+                  quickBanner ? (quickBannerTone === 'error'
+                    ? 'bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                    : 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200')
+                    : 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                }`}>
+                  {quickBanner || formError}
+                  {!quickBanner && quickFound && (
+                    <button type="button" onClick={() => { const p = quickFound; setQuickFound(null); setShowQuickTable(false); openModal(p); }}
+                      className="ml-2 px-2 py-1 rounded-lg bg-amber-600 text-white font-semibold">Open product</button>
+                  )}
                 </div>
               )}
             </div>

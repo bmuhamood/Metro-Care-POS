@@ -51,27 +51,64 @@ const getLocalImageSize = (uri: string): Promise<{ width: number; height: number
     RNImage.getSize(uri, (width, height) => resolve({ width, height }), () => resolve(null));
   });
 
-/** Crop live camera photos to the green guide box so prices/barcodes outside it are ignored. */
-async function cropToGuideBox(uri: string): Promise<string> {
+/**
+ * Crop live camera photos to the on-screen green guide box.
+ * The camera preview uses FILL_CENTER (default) so we map the preview box into
+ * image coordinates with the same center-crop math before OCR.
+ */
+async function cropToGuideBox(
+  uri: string,
+  preview: { width: number; height: number },
+  imageSize?: { width: number; height: number } | null,
+): Promise<string> {
+  let ctx: ReturnType<typeof ImageManipulator.manipulate> | null = null;
+  let rendered: { saveAsync: (opts: any) => Promise<{ uri?: string }>; release: () => void } | null = null;
   try {
-    const size = await getLocalImageSize(uri);
-    if (!size || !size.width || !size.height) return uri;
-    const w = Math.round(size.width * 0.90);
-    const h = Math.round(size.height * 0.50);
-    const originX = Math.round(size.width * 0.05);
-    const originY = Math.round(size.height * 0.24);
-    const ctx = ImageManipulator.manipulate(uri);
-    ctx.crop({ originX, originY, width: w, height: h });
-    if (w > 1600) ctx.resize({ width: 1400 });
-    const rendered = await ctx.renderAsync();
-    try {
-      const saved = await rendered.saveAsync({ compress: 0.92, format: SaveFormat.JPEG });
-      return saved.uri || uri;
-    } finally {
-      try { rendered.release(); } catch { /* ignore */ }
-    }
+    const img = imageSize && imageSize.width > 0 && imageSize.height > 0 ? imageSize : await getLocalImageSize(uri);
+    const pw = preview.width;
+    const ph = preview.height;
+    if (!img || !img.width || !img.height || !(pw > 0) || !(ph > 0)) return uri;
+
+    // Guide box matches styles.guideBox: left/right 5%, top 24%, height 50%.
+    // Inset slightly so the green border is not read as text.
+    const inset = 0.01;
+    const guide = {
+      left: pw * (0.05 + inset),
+      top: ph * (0.24 + inset),
+      width: pw * (0.90 - inset * 2),
+      height: ph * (0.50 - inset * 2),
+    };
+
+    // FILL_CENTER scale/crop (same as native preview).
+    const scale = Math.max(pw / img.width, ph / img.height);
+    const displayW = img.width * scale;
+    const displayH = img.height * scale;
+    const offsetX = (pw - displayW) / 2;
+    const offsetY = (ph - displayH) / 2;
+
+    let originX = Math.round((guide.left - offsetX) / scale);
+    let originY = Math.round((guide.top - offsetY) / scale);
+    let width = Math.round(guide.width / scale);
+    let height = Math.round(guide.height / scale);
+
+    // Clamp to image bounds.
+    originX = Math.max(0, Math.min(originX, img.width - 2));
+    originY = Math.max(0, Math.min(originY, img.height - 2));
+    width = Math.max(2, Math.min(width, img.width - originX));
+    height = Math.max(2, Math.min(height, img.height - originY));
+    if (width < 20 || height < 20) return uri;
+
+    ctx = ImageManipulator.manipulate(uri);
+    ctx.crop({ originX, originY, width, height });
+    if (width > 1600) ctx.resize({ width: 1400 });
+    rendered = await ctx.renderAsync();
+    const saved = await rendered.saveAsync({ compress: 0.92, format: SaveFormat.JPEG });
+    return saved.uri || uri;
   } catch {
     return uri;
+  } finally {
+    try { (rendered as any)?.release?.(); } catch { /* ignore */ }
+    try { (ctx as any)?.release?.(); } catch { /* ignore */ }
   }
 }
 
@@ -91,6 +128,8 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
   currentName?: string;
 }) {
   const camRef = useRef<CameraView | null>(null);
+  const cameraReadyRef = useRef(false);
+  const [previewSize, setPreviewSize] = useState({ width: 360, height: 300 });
   const [granted, setGranted] = useState<boolean | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,16 +137,15 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
   const [lines, setLines] = useState<PickedLine[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
-  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const nativeOk = isNativeOcrAvailable();
 
   useEffect(() => {
     if (!visible) return;
+    cameraReadyRef.current = false;
     setLines([]);
     setSelectedKeys([]);
     setDraft(currentName || '');
     setError('');
-    setConfirmOverwrite(false);
     Camera.getCameraPermissionsAsync()
       .then((p) => setGranted(p.granted))
       .catch(() => setGranted(false));
@@ -162,16 +200,19 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
     }
   };
 
-  const processImage = async (uri: string, cropToGuide = false) => {
+  const processImage = async (
+    uri: string,
+    cropToGuide = false,
+    imageSize?: { width: number; height: number } | null,
+  ) => {
     setBusy(true);
     setError('');
-    setConfirmOverwrite(false);
     try {
       if (!nativeOk) {
         setError('Camera text reading needs the updated Metro Care POS app. Please install the latest APK, or type the name below.');
         return;
       }
-      const ocrUri = cropToGuide ? await cropToGuideBox(uri) : uri;
+      const ocrUri = cropToGuide ? await cropToGuideBox(uri, previewSize, imageSize) : uri;
       const res = await recognizeProductNameText(ocrUri);
       const rawLines = Array.isArray(res.lines) ? res.lines : [];
       const seen = new Set<string>();
@@ -206,9 +247,12 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
     if (busy) return;
     try {
       const cam = camRef.current;
-      if (!cam) { setError('Camera is still starting. Please try again in a moment.'); return; }
+      if (!cam || !cameraReadyRef.current) {
+        setError('Camera is still starting. Please wait a moment, then tap Read name again.');
+        return;
+      }
       const photo = await cam.takePictureAsync({ quality: 0.9, exif: false });
-      if (photo?.uri) await processImage(photo.uri, true);
+      if (photo?.uri) await processImage(photo.uri, true, { width: photo.width || 0, height: photo.height || 0 });
       else setError('Could not take the photo. Please try again.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not take the photo. Please try again.');
@@ -226,7 +270,6 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
   };
 
   const toggleLine = (l: PickedLine) => {
-    setConfirmOverwrite(false);
     setSelectedKeys((keys) => {
       const nextKeys = keys.includes(l.key) ? keys.filter((k) => k !== l.key) : [...keys, l.key];
       const chosen = lines.filter((x) => nextKeys.includes(x.key));
@@ -238,10 +281,6 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
   const handleUse = () => {
     const value = draft.trim();
     if (!value) { setError('Please choose or type a product name first.'); return; }
-    if (currentName.trim() && currentName.trim() !== value && !confirmOverwrite) {
-      setConfirmOverwrite(true);
-      return;
-    }
     onPick(value);
     onClose();
   };
@@ -257,9 +296,21 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
         </View>
 
         <ScrollView contentContainerStyle={{ paddingBottom: 28 }} keyboardShouldPersistTaps="handled">
-          <View style={{ height: 300, backgroundColor: '#000', overflow: 'hidden' }}>
+          <View
+            style={{ height: 300, backgroundColor: '#000', overflow: 'hidden' }}
+            onLayout={(e) => {
+              const { width, height } = e.nativeEvent.layout;
+              if (width > 0 && height > 0) setPreviewSize({ width, height });
+            }}
+          >
             {granted ? (
-              <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" enableTorch={torchOn} />
+              <CameraView
+                ref={camRef}
+                style={StyleSheet.absoluteFill}
+                facing="back"
+                enableTorch={torchOn}
+                onCameraReady={() => { cameraReadyRef.current = true; }}
+              />
             ) : (
               <View style={styles.center}>
                 {granted === null ? (
@@ -322,7 +373,7 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
             <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13, marginTop: 16, marginBottom: 6 }}>Name to use</Text>
             <TextInput
               value={draft}
-              onChangeText={(v) => { setDraft(v); setConfirmOverwrite(false); }}
+              onChangeText={(v) => { setDraft(v); setSelectedKeys([]); }}
               placeholder="Product name appears here"
               placeholderTextColor="#64748b"
               style={styles.nameInput}
@@ -356,21 +407,7 @@ export default function OcrNameModal({ visible, onPick, onClose, currentName = '
               </>
             ) : null}
 
-            {confirmOverwrite ? (
-              <View style={{ backgroundColor: '#78350f', borderRadius: 10, padding: 12, marginTop: 14 }}>
-                <Text style={{ color: '#fef3c7', fontWeight: '700', fontSize: 13 }}>
-                  Replace current name "{currentName}" with "{draft.trim()}"?
-                </Text>
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-                  <Pressable onPress={handleUse} style={[styles.primaryBtn, { flex: 1, paddingVertical: 10 }]}>
-                    <Text style={styles.primaryBtnText}>Yes, replace</Text>
-                  </Pressable>
-                  <Pressable onPress={() => setConfirmOverwrite(false)} style={[styles.secondaryBtn, { paddingHorizontal: 16 }]}>
-                    <Text style={{ color: '#fff', fontWeight: '700' }}>Cancel</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : null}
+
 
             <Pressable onPress={handleUse} style={[styles.primaryBtn, { marginTop: 16, backgroundColor: colors.primary }]}>
               <Ionicons name="checkmark-circle" size={20} color="#fff" />

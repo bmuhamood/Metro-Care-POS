@@ -11,7 +11,7 @@ import { Screen, Card, Row, Input, Button, Sheet, Picker, SectionTitle, Empty, B
 import { formatCurrency } from '../lib/format';
 import { api, uid, Product, Category, Supplier } from '../lib/api';
 import { scanBarcode, startBatchScan } from '../lib/barcodeScanner';
-import { normalizeBarcode } from '../lib/barcodeProtocol';
+import { barcodesMatch, isSkuConflictError, normalizeBarcode } from '../lib/barcodeProtocol';
 import { generateUniqueSku } from '../lib/sku';
 import OcrNameModal from '../components/OcrNameModal';
 import {
@@ -67,7 +67,7 @@ export default function ProductsScreen() {
   const [showImport, setShowImport] = useState(false);
   const [importRows, setImportRows] = useState<ParsedProductRow[]>([]);
   const [importFileName, setImportFileName] = useState('');
-  const [importResult, setImportResult] = useState<{ ok: number; failed: string[] } | null>(null);
+  const [importResult, setImportResult] = useState<{ ok: number; failed: string[]; warnings: string[] } | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [scanBatchOpen, setScanBatchOpen] = useState(false);
   const [scanRows, setScanRows] = useState<ScanRow[]>([]);
@@ -76,32 +76,40 @@ export default function ProductsScreen() {
   const [scanSheetOpen, setScanSheetOpen] = useState(false);
   const [formError, setFormError] = useState('');
   const [scanBanner, setScanBanner] = useState('');
+  const [scanBannerTone, setScanBannerTone] = useState<'error' | 'warn'>('error');
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [ocrTarget, setOcrTarget] = useState<'form' | string | null>(null);
   const [rowScanBusyId, setRowScanBusyId] = useState<string | null>(null);
+  const skuAutoRef = useRef(true);
   const scanRowsRef = useRef<ScanRow[]>([]);
   scanRowsRef.current = scanRows;
 
   const findProductByCode = (code: string): Product | undefined => {
-    const pkgHit = data.productBarcodes.find((b) => b.barcode === code);
+    const norm = normalizeBarcode(code) || code.trim();
+    if (!norm) return undefined;
+    const pkgHit = data.productBarcodes.find((b) => barcodesMatch(b.barcode, norm));
     if (pkgHit) return data.products.find((p) => p.id === pkgHit.productId);
-    const key = code.toLowerCase();
-    return data.products.find((p) => p.barcode.toLowerCase() === key || p.sku.toLowerCase() === key);
+    const key = norm.toLowerCase();
+    return data.products.find((p) =>
+      (!!p.barcode && barcodesMatch(p.barcode, norm)) || p.sku.trim().toLowerCase() === key
+    );
   };
 
   const scanInto = async (target: 'barcode' | 'pkg') => {
     setScanning(true);
     try {
-      const code = await scanBarcode();
+      const code = normalizeBarcode(await scanBarcode()) || '';
       if (code) {
         if (target === 'barcode') {
           const matched = findProductByCode(code);
           if (matched && matched.id !== editing) {
             setScanFound(matched);
-            toast(`Barcode belongs to ${matched.name} (SKU ${matched.sku}). Its SKU is preserved.`, 'warning');
+            setFormError(`Barcode belongs to ${matched.name} (SKU ${matched.sku}). Its SKU is preserved. Open it to edit, or scan a different barcode.`);
+            toast(`Barcode belongs to ${matched.name} (SKU ${matched.sku}).`, 'warning');
             return;
           }
           setScanFound(null);
+          setFormError('');
           fp('barcode', code);
         } else setPkgCode(code);
       }
@@ -115,20 +123,23 @@ export default function ProductsScreen() {
   const scanRowBarcode = async (rowId: string) => {
     setRowScanBusyId(rowId);
     try {
-      const code = await scanBarcode();
+      const code = normalizeBarcode(await scanBarcode()) || '';
       if (!code) return;
       const matched = findProductByCode(code);
       if (matched) {
         setScanFound(matched);
+        setScanBannerTone('error');
         setScanBanner(`Barcode ${code} already belongs to "${matched.name}" (SKU ${matched.sku}). Open it from the main list instead of creating a duplicate.`);
         return;
       }
-      const dupRow = scanRowsRef.current.find((r) => r.id !== rowId && r.barcode.toLowerCase() === code.toLowerCase());
+      const dupRow = scanRowsRef.current.find((r) => r.id !== rowId && barcodesMatch(r.barcode, code));
       if (dupRow) {
+        setScanBannerTone('error');
         setScanBanner(`Barcode ${code} is already in another row of this list.`);
         return;
       }
       upScanRow(rowId, { barcode: code });
+      setScanBanner('');
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not scan barcode.', 'error');
     } finally {
@@ -152,12 +163,16 @@ export default function ProductsScreen() {
     const matched = findProductByCode(code);
     if (matched) {
       setScanFound(matched);
+      setScanBannerTone('warn');
+      setScanBanner(`Already saved: "${matched.name}" (SKU ${matched.sku}). Open it to edit or add stock.`);
       toast(`Already saved: ${matched.name} (SKU ${matched.sku})`, 'warning');
       return;
     }
     setScanFound(null);
     const current = scanRowsRef.current;
-    if (current.some((r) => r.barcode === code)) {
+    if (current.some((r) => barcodesMatch(r.barcode, code))) {
+      setScanBannerTone('warn');
+      setScanBanner(`Barcode ${code} is already in this list.`);
       toast('Barcode already scanned', 'warning');
       return;
     }
@@ -173,7 +188,7 @@ export default function ProductsScreen() {
       stockQty: '',
       categoryId: last?.categoryId || catOptions[0]?.value || '',
     };
-    setScanRows((rows) => (rows.some((r) => r.barcode === code) ? rows : [...rows, next]));
+    setScanRows((rows) => (rows.some((r) => barcodesMatch(r.barcode, code)) ? rows : [...rows, next]));
     toast(`Scanned ${code} — fill the name and prices`, 'success');
   };
 
@@ -196,13 +211,17 @@ export default function ProductsScreen() {
     const ready = scanRows.filter((r) => String(r.name || '').trim());
     setScanBanner('');
     if (!ready.length) {
+      setScanBannerTone('error');
       setScanBanner('Enter a product name for at least one scanned item before saving.');
       toast('Enter a product name for at least one scanned item', 'warning');
       return;
     }
     setScanBatchBusy(true);
     const seenSku = new Set(data.products.map((p) => p.sku.toLowerCase()));
-    const seenBarcode = new Set(data.products.map((p) => p.barcode.toLowerCase()).filter(Boolean));
+    const existingCodes = [
+      ...data.products.map((p) => p.barcode).filter(Boolean),
+      ...data.productBarcodes.map((b) => b.barcode).filter(Boolean),
+    ];
     const seenName = new Set(data.products.map((p) => p.name.toLowerCase()));
     const errs: Record<string, string> = {};
     const failed: string[] = [];
@@ -212,17 +231,24 @@ export default function ProductsScreen() {
     const branch = data.branches.find((b) => b.id === defaultBranchId()) || data.branches[0];
     for (const r of ready) {
       const name = String(r.name).trim();
-      const sku = String(r.sku || '').trim() || generateUniqueSku(seenSku);
-      if (seenSku.has(sku.toLowerCase()) || seenBarcode.has(r.barcode.toLowerCase()) || seenName.has(name.toLowerCase())) {
-        const msg = 'Duplicate name, SKU or barcode — change it or open the existing product.';
-        errs[r.id] = msg;
-        failed.push(`${r.barcode}: duplicate`);
+      const code = normalizeBarcode(r.barcode) || r.barcode.trim();
+      let sku = String(r.sku || '').trim() || generateUniqueSku(seenSku);
+      if (!code) {
+        errs[r.id] = 'Barcode is missing. Scan the barcode again.';
+        failed.push(`${name || 'Item'}: missing barcode`);
         continue;
       }
+      if (seenSku.has(sku.toLowerCase()) || existingCodes.some((b) => barcodesMatch(b, code)) || seenName.has(name.toLowerCase())) {
+        const msg = 'Duplicate name, SKU or barcode — change it or open the existing product.';
+        errs[r.id] = msg;
+        failed.push(`${code}: duplicate`);
+        continue;
+      }
+      let productSaved = false;
       try {
-        const product: Product = {
+        let product: Product = {
           id: uid('prod'),
-          name, sku, barcode: r.barcode,
+          name, sku, barcode: code,
           categoryId: r.categoryId || '', supplierId: '', description: '',
           buyingPrice: Number(r.buyingPrice) || 0,
           sellingPrice: Number(r.sellingPrice) || 0,
@@ -230,25 +256,45 @@ export default function ProductsScreen() {
           isActive: true, createdAt: new Date().toISOString(), baseUnit: 'piece',
           sellingUnits: [], purchaseUnits: [],
         };
-        await saveProduct(product);
-        // Product is now on the server: never retry it as a new product.
+        let saveWarning: string | null = null;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            saveWarning = await saveProduct(product);
+            break;
+          } catch (saveErr) {
+            // Fast-scan rows use auto SKUs; regenerate once on a rare cross-device SKU collision.
+            if (attempt === 0 && isSkuConflictError(saveErr)) {
+              sku = generateUniqueSku([...seenSku, sku]);
+              product = { ...product, sku };
+              upScanRow(r.id, { sku });
+              continue;
+            }
+            throw saveErr;
+          }
+        }
+        productSaved = true;
         succeededIds.add(r.id);
         seenSku.add(sku.toLowerCase());
-        seenBarcode.add(r.barcode.toLowerCase());
+        existingCodes.push(code);
         seenName.add(name.toLowerCase());
         ok++;
+        if (saveWarning) warnings.push(`${name}: ${saveWarning}`);
         const qty = Number(r.stockQty);
         if (qty > 0 && branch) {
           try {
             await addStockToProduct(product.id, qty, branch.id, 'Initial stock from fast camera entry');
           } catch (stockErr) {
-            warnings.push(`${name}: product saved, but initial stock failed (${stockErr instanceof Error ? stockErr.message : 'error'}). Open Edit product to add stock.`);
+            warnings.push(`${name}: product was saved, but initial stock failed (${stockErr instanceof Error ? stockErr.message : 'error'}). Open Edit product to add stock.`);
           }
         }
       } catch (e) {
         const msg = e instanceof Error ? e.message : 'Save failed. Please try again.';
-        errs[r.id] = msg;
-        failed.push(`${r.barcode}: ${msg}`);
+        if (productSaved) {
+          warnings.push(`${name}: ${msg}`);
+        } else {
+          errs[r.id] = msg;
+          failed.push(`${code}: ${msg}`);
+        }
       }
     }
     try { await refresh(); } catch {}
@@ -257,9 +303,10 @@ export default function ProductsScreen() {
     const bannerParts: string[] = [];
     if (failed.length) bannerParts.push(`${failed.length} item(s) not saved — fix the highlighted rows and save again:\n${failed.slice(0, 5).join('\n')}`);
     if (warnings.length) bannerParts.push(warnings.slice(0, 5).join('\n'));
+    setScanBannerTone(failed.length ? 'error' : 'warn');
     setScanBanner(bannerParts.join('\n\n'));
     setScanBatchBusy(false);
-    toast(ok ? `Saved ${ok} product${ok === 1 ? '' : 's'}${failed.length ? `, ${failed.length} not saved` : ''}` : 'Nothing saved — check the errors below', ok && !warnings.length ? 'success' : 'warning');
+    toast(ok ? `Saved ${ok} product${ok === 1 ? '' : 's'}${failed.length ? `, ${failed.length} not saved` : ''}` : 'Nothing saved — check the errors below', ok && !failed.length ? 'success' : 'warning');
   };
 
   const list = useMemo(() => data.products
@@ -287,12 +334,14 @@ export default function ProductsScreen() {
   const openNew = () => {
     setEditing(null);
     setFormError('');
+    skuAutoRef.current = true;
     setForm({ id: uid('prod'), isActive: true, sku: generateUniqueSku(data.products.map((p) => p.sku)), baseUnit: 'piece', sellingUnits: [], purchaseUnits: [], vatPercent: s.taxRate, minimumStock: s.lowStockThreshold, sellingPrice: '', buyingPrice: '', categoryId: '' });
     setImage(null); setPkgCode(''); setStockQty(''); setStockBranchId(defaultBranchId()); setOpen(true);
   };
   const openEdit = (p: Product) => {
     setEditing(p.id);
     setFormError('');
+    skuAutoRef.current = false;
     setForm({ ...p, baseUnit: p.baseUnit || 'piece', sellingUnits: p.sellingUnits || [], purchaseUnits: p.purchaseUnits || [] });
     setImage(null); setPkgCode(''); setStockQty(''); setStockBranchId(defaultBranchId()); setOpen(true);
   };
@@ -340,12 +389,25 @@ export default function ProductsScreen() {
     }
     const pid = editing || form.id || uid('prod');
     const existingSku = editing ? (data.products.find((p) => p.id === editing)?.sku || '') : '';
-    const sku = String(form.sku || '').trim() || existingSku || generateUniqueSku(data.products.map((p) => p.sku));
-    if (data.products.some((p) => p.id !== pid && p.sku.toLowerCase() === sku.toLowerCase())) {
+    let sku = String(form.sku || '').trim() || existingSku || generateUniqueSku(data.products.map((p) => p.sku));
+    const barcode = normalizeBarcode(form.barcode) || String(form.barcode || '').trim();
+    if (data.products.some((p) => p.id !== pid && p.sku.trim().toLowerCase() === sku.toLowerCase())) {
       const msg = `SKU "${sku}" is already used by another product. Change the SKU and try again.`;
       setFormError(msg);
       toast(msg, 'error');
       return;
+    }
+    if (barcode) {
+      const codeOwner = data.products.find((p) => p.id !== pid && !!p.barcode && barcodesMatch(p.barcode, barcode));
+      const pkgOwner = data.productBarcodes.find((b) => b.productId !== pid && barcodesMatch(b.barcode, barcode));
+      const owner = codeOwner || (pkgOwner ? data.products.find((p) => p.id === pkgOwner.productId) : undefined);
+      if (owner) {
+        setScanFound(owner);
+        const msg = `Barcode "${barcode}" already belongs to ${owner.name} (SKU ${owner.sku}). Open that product to edit it, or use a different barcode.`;
+        setFormError(msg);
+        toast(msg, 'warning');
+        return;
+      }
     }
     // Validate stock inputs BEFORE saving the product so we never half-create a product.
     if (withStock) {
@@ -356,11 +418,11 @@ export default function ProductsScreen() {
     setBusy(true);
     let productSaved = false;
     try {
-      const product: Product = {
+      let product: Product = {
         id: pid,
         name: String(form.name).trim(),
         sku,
-        barcode: String(form.barcode || '').trim(), categoryId: form.categoryId || '', supplierId: form.supplierId || '',
+        barcode, categoryId: form.categoryId || '', supplierId: form.supplierId || '',
         description: form.description || '', buyingPrice: Number(form.buyingPrice) || 0,
         sellingPrice: Number(form.sellingPrice) || 0, vatPercent: Number(form.vatPercent) || 0,
         minimumStock: Number(form.minimumStock) || 0, expiryDate: form.expiryDate || undefined,
@@ -379,17 +441,32 @@ export default function ProductsScreen() {
           factorToBase: Number(u.factorToBase) > 0 ? Number(u.factorToBase) : 1,
         })),
       };
-      const photoWarning = await saveProduct(product, image || undefined);
+      let saveWarning: string | null = null;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          saveWarning = await saveProduct(product, image || undefined);
+          break;
+        } catch (saveErr) {
+          if (!editing && attempt === 0 && skuAutoRef.current && isSkuConflictError(saveErr)) {
+            sku = generateUniqueSku([...data.products.map((p) => p.sku), sku]);
+            product = { ...product, sku };
+            setForm((f: any) => ({ ...f, sku }));
+            continue;
+          }
+          throw saveErr;
+        }
+      }
       productSaved = true;
       if (withStock) {
         await addStockToProduct(product.id, Number(stockQty), stockBranchId, 'Initial stock on product creation');
       }
-      if (photoWarning) {
-        // Product is safely on the server; keep form open in edit mode so retrying photo cannot duplicate it.
+      if (saveWarning) {
+        // Product is safely on the server; keep form open in edit mode so retry never duplicates it.
         setEditing(pid);
-        setForm((f: any) => ({ ...f, id: pid, sku }));
-        setFormError(photoWarning);
-        toast(`${product.name} saved, but photo failed`, 'warning');
+        setForm((f: any) => ({ ...f, id: pid, sku, barcode }));
+        setStockQty('');
+        setFormError(saveWarning);
+        toast(`${product.name} saved, but some details need attention`, 'warning');
       } else if (withStock) {
         toast(`${product.name} saved with ${stockQty} in stock`, 'success');
         reset();
@@ -402,7 +479,8 @@ export default function ProductsScreen() {
       if (productSaved) {
         // Product is on the server; only stock failed. Switch to edit mode so retry never duplicates the product.
         setEditing(pid);
-        setForm((f: any) => ({ ...f, id: pid, sku }));
+        setForm((f: any) => ({ ...f, id: pid, sku, barcode }));
+        setStockQty('');
         setFormError(`Product "${String(form.name).trim()}" was saved, but adding stock failed: ${msg}\nUse the "Add stock" button below to add the stock without re-creating the product.`);
         toast('Product saved, but stock could not be added', 'warning');
       } else {
@@ -468,6 +546,7 @@ export default function ProductsScreen() {
     if (!valid.length) return;
     setImportBusy(true);
     const failed: string[] = [];
+    const warnings: string[] = [];
     let ok = 0;
     const catMap = new Map(data.categories.map((c) => [c.name.trim().toLowerCase(), c]));
     const supMap = new Map(data.suppliers.map((x) => [x.name.trim().toLowerCase(), x]));
@@ -476,6 +555,7 @@ export default function ProductsScreen() {
     const seenName = new Set(data.products.map((p) => p.name.trim().toLowerCase()));
 
     for (const r of valid) {
+      let productSaved = false;
       try {
         const sku = r.sku || generateUniqueSku(seenSku);
         if (seenSku.has(sku.toLowerCase()) || seenName.has(r.name.toLowerCase())) {
@@ -505,7 +585,7 @@ export default function ProductsScreen() {
           supplierId = sup.id;
         }
         const product: Product = {
-          id: uid('prod'), name: r.name, sku, barcode: r.barcode,
+          id: uid('prod'), name: r.name, sku, barcode: normalizeBarcode(r.barcode) || r.barcode,
           categoryId, supplierId, description: r.description,
           buyingPrice: r.buyingPrice, sellingPrice: r.sellingPrice,
           vatPercent: r.vatPercent, minimumStock: r.minimumStock,
@@ -513,7 +593,9 @@ export default function ProductsScreen() {
           createdAt: new Date().toISOString(), baseUnit: r.baseUnit,
           sellingUnits: r.sellingUnits, purchaseUnits: r.purchaseUnits,
         };
-        await saveProduct(product);
+        const saveWarning = await saveProduct(product);
+        productSaved = true;
+        if (saveWarning) warnings.push(`Row ${r.rowNumber} (${r.name}): ${saveWarning}`);
         if (r.initialStock > 0) {
           const branch = branchMap.get(r.branchName.toLowerCase()) || data.branches.find((b) => b.id === defaultBranchId()) || data.branches[0];
           if (!branch) throw new Error('No branch available for initial stock');
@@ -522,13 +604,19 @@ export default function ProductsScreen() {
         seenSku.add(sku.toLowerCase()); seenName.add(r.name.toLowerCase());
         ok++;
       } catch (e) {
-        failed.push(`Row ${r.rowNumber}: ${e instanceof Error ? e.message : 'Import failed'}`);
+        const msg = e instanceof Error ? e.message : 'Import failed';
+        if (productSaved) {
+          warnings.push(`Row ${r.rowNumber} (${r.name}): product was saved, but initial stock failed (${msg}). Add stock from the product list.`);
+          ok++;
+        } else {
+          failed.push(`Row ${r.rowNumber}: ${msg}`);
+        }
       }
     }
     try { await refresh(); } catch {}
-    setImportResult({ ok, failed });
+    setImportResult({ ok, failed, warnings });
     setImportBusy(false);
-    if (ok > 0) toast(`Imported ${ok} product${ok === 1 ? '' : 's'}`, 'success');
+    if (ok > 0) toast(`Imported ${ok} product${ok === 1 ? '' : 's'}`, failed.length ? 'warning' : 'success');
   };
 
   const pkgRows = editing ? data.productBarcodes.filter((b) => b.productId === editing) : [];
@@ -537,10 +625,17 @@ export default function ProductsScreen() {
     : [{ label: (form.baseUnit || 'piece').toUpperCase() + ' (base)', value: 'base' }];
 
   const addPackageBarcode = async () => {
-    const code = pkgCode.trim();
+    const code = normalizeBarcode(pkgCode) || pkgCode.trim();
     if (!code || !editing) return;
-    if (code === form.barcode) { toast('This is already the primary barcode.'); return; }
-    if (pkgRows.some((b) => b.barcode === code)) { toast('This package barcode is already added.'); return; }
+    if (barcodesMatch(code, form.barcode)) { toast('This is already the primary barcode.'); return; }
+    if (pkgRows.some((b) => barcodesMatch(b.barcode, code))) { toast('This package barcode is already added.'); return; }
+    const otherOwner = data.products.find((p) => p.id !== editing && !!p.barcode && barcodesMatch(p.barcode, code));
+    const otherPkg = data.productBarcodes.find((b) => b.productId !== editing && barcodesMatch(b.barcode, code));
+    const owner = otherOwner || (otherPkg ? data.products.find((p) => p.id === otherPkg.productId) : undefined);
+    if (owner) {
+      toast(`Barcode ${code} already belongs to ${owner.name}. Open that product instead.`, 'warning');
+      return;
+    }
     setPkgBusy(true);
     try {
       const unit = sellingUnits.find((u: any) => u.id === pkgUnitId) || sellingUnits[0];
@@ -647,9 +742,13 @@ export default function ProductsScreen() {
       <Sheet visible={open} title={editing ? 'Edit product' : 'New product'} onClose={reset}>
         <Card style={{ borderWidth: 0, padding: 0 }}>
           {formError ? (
-            <View style={{ backgroundColor: colors.dangerSoft, borderColor: colors.danger, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'flex-start' }}>
-              <Ionicons name="alert-circle" size={18} color={colors.danger} style={{ marginRight: 8, marginTop: 1 }} />
-              <Text style={{ flex: 1, color: colors.danger, fontSize: 13, fontWeight: '600', lineHeight: 18 }}>{formError}</Text>
+            <View style={{
+              backgroundColor: /was saved|already saved|product saved/i.test(formError) ? colors.warningSoft : colors.dangerSoft,
+              borderColor: /was saved|already saved|product saved/i.test(formError) ? colors.warning : colors.danger,
+              borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'flex-start',
+            }}>
+              <Ionicons name={/was saved|already saved|product saved/i.test(formError) ? 'checkmark-circle' : 'alert-circle'} size={18} color={/was saved|already saved|product saved/i.test(formError) ? colors.warning : colors.danger} style={{ marginRight: 8, marginTop: 1 }} />
+              <Text style={{ flex: 1, color: /was saved|already saved|product saved/i.test(formError) ? colors.text : colors.danger, fontSize: 13, fontWeight: '600', lineHeight: 18 }}>{formError}</Text>
             </View>
           ) : null}
           <Row>
@@ -671,7 +770,7 @@ export default function ProductsScreen() {
           <Input label="Name *" placeholder="Type or read from label" value={form.name || ''} onChangeText={(t) => { setFormError(''); fp('name', t); }} />
           <Button label="Read name with camera" variant="outline" icon="text-outline" onPress={() => setOcrTarget('form')} style={{ marginTop: -4, marginBottom: 8 }} />
           <Row>
-            <View style={{ flex: 1, marginRight: 8 }}><Input label="SKU" value={form.sku || ''} onChangeText={(t) => fp('sku', t)} /></View>
+            <View style={{ flex: 1, marginRight: 8 }}><Input label="SKU" value={form.sku || ''} onChangeText={(t) => { skuAutoRef.current = false; fp('sku', t); }} /></View>
             <View style={{ flex: 1 }}>
               <Input label="Barcode" placeholder="Scan or type" value={form.barcode || ''} onChangeText={(t) => fp('barcode', t)} />
               <Button label={scanning ? 'Scanning...' : 'Scan barcode'} variant="outline" icon="scan-outline" loading={scanning} onPress={() => scanInto('barcode')} style={{ marginTop: 6 }} />
@@ -812,6 +911,16 @@ export default function ProductsScreen() {
           ) : null}
           <Input label="Expiry date (optional)" placeholder="YYYY-MM-DD" value={form.expiryDate || ''} onChangeText={(t) => fp('expiryDate', t)} />
           <Input label="Description" multiline value={form.description || ''} onChangeText={(t) => fp('description', t)} />
+          {formError ? (
+            <View style={{
+              backgroundColor: /was saved|already saved|product saved/i.test(formError) ? colors.warningSoft : colors.dangerSoft,
+              borderColor: /was saved|already saved|product saved/i.test(formError) ? colors.warning : colors.danger,
+              borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'flex-start',
+            }}>
+              <Ionicons name={/was saved|already saved|product saved/i.test(formError) ? 'checkmark-circle' : 'alert-circle'} size={18} color={/was saved|already saved|product saved/i.test(formError) ? colors.warning : colors.danger} style={{ marginRight: 8, marginTop: 1 }} />
+              <Text style={{ flex: 1, color: /was saved|already saved|product saved/i.test(formError) ? colors.text : colors.danger, fontSize: 13, fontWeight: '600', lineHeight: 18 }}>{formError}</Text>
+            </View>
+          ) : null}
           {Number(stockQty) > 0 ? (
             <Button label={busy ? 'Saving...' : 'Save product & add stock'} variant="success" onPress={() => save(true)} loading={busy} icon="add-circle-outline" style={{ marginBottom: 8 }} />
           ) : null}
@@ -845,7 +954,7 @@ export default function ProductsScreen() {
           ) : null}
           {importResult ? (
             <InfoBanner tone={importResult.failed.length ? 'warning' : 'success'}
-              text={`${importResult.ok} imported.${importResult.failed.length ? ' Skipped: ' + importResult.failed.slice(0, 5).join(' | ') : ''}`} />
+              text={`${importResult.ok} imported.${importResult.failed.length ? ' Skipped: ' + importResult.failed.slice(0, 5).join(' | ') : ''}${importResult.warnings.length ? ' Notes: ' + importResult.warnings.slice(0, 3).join(' | ') : ''}`} />
           ) : null}
         </Card>
       </Sheet>
@@ -854,9 +963,9 @@ export default function ProductsScreen() {
         <Card style={{ borderWidth: 0, padding: 0 }}>
           <InfoBanner tone="info" text="Barcode and SKU are filled automatically. Add the product name and prices, then save all at once. Nothing is duplicated if a barcode already exists." />
           {scanBanner ? (
-            <View style={{ backgroundColor: colors.dangerSoft, borderColor: colors.danger, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'flex-start' }}>
-              <Ionicons name="alert-circle" size={18} color={colors.danger} style={{ marginRight: 8, marginTop: 1 }} />
-              <Text style={{ flex: 1, color: colors.danger, fontSize: 12, fontWeight: '600', lineHeight: 17 }}>{scanBanner}</Text>
+            <View style={{ backgroundColor: scanBannerTone === 'warn' ? colors.warningSoft : colors.dangerSoft, borderColor: scanBannerTone === 'warn' ? colors.warning : colors.danger, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'flex-start' }}>
+              <Ionicons name={scanBannerTone === 'warn' ? 'information-circle' : 'alert-circle'} size={18} color={scanBannerTone === 'warn' ? colors.warning : colors.danger} style={{ marginRight: 8, marginTop: 1 }} />
+              <Text style={{ flex: 1, color: scanBannerTone === 'warn' ? colors.text : colors.danger, fontSize: 12, fontWeight: '600', lineHeight: 17 }}>{scanBanner}</Text>
             </View>
           ) : null}
           <Button label="Scan more barcodes" variant="success" icon="scan-outline" onPress={startQuickScan} style={{ marginTop: 10, marginBottom: 10 }} />

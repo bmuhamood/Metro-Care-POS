@@ -11,7 +11,7 @@ import { Button, Card, ConfirmModal, Divider, FilterChips, InfoBanner, Input, Pa
 import { formatCurrency } from '../lib/format';
 import { Product, Sale, uid } from '../lib/api';
 import { scanBarcode } from '../lib/barcodeScanner';
-import { SAME_CODE_COOLDOWN_MS } from '../lib/barcodeProtocol';
+import { SAME_CODE_COOLDOWN_MS, barcodesMatch, normalizeBarcode } from '../lib/barcodeProtocol';
 import { parseScaleBarcode, gramsToBaseQty } from '../lib/scaleBarcode';
 import { useT } from '../lib/i18n';
 
@@ -83,12 +83,14 @@ export default function PosScreen() {
   const results = useMemo(() => {
     const active = data.products.filter((p) => p.isActive && (category === 'all' || p.categoryId === category));
     const q = search.trim().toLowerCase();
+    const nq = normalizeBarcode(search).toLowerCase();
     return q
       ? active.filter((p) =>
           p.name.toLowerCase().includes(q) ||
           p.sku.toLowerCase().includes(q) ||
           p.barcode.toLowerCase().includes(q) ||
-          data.productBarcodes.some((b) => b.productId === p.id && b.barcode.toLowerCase().includes(q)))
+          (!!nq && p.barcode.toLowerCase().includes(nq)) ||
+          data.productBarcodes.some((b) => b.productId === p.id && (b.barcode.toLowerCase().includes(q) || (!!nq && b.barcode.toLowerCase().includes(nq)))))
       : active;
   }, [data.products, data.productBarcodes, search, category]);
 
@@ -156,7 +158,8 @@ export default function PosScreen() {
   };
 
   const handleBarcode = (code: string) => {
-    const c = code.trim();
+    const raw = code.trim();
+    const c = normalizeBarcode(raw) || raw;
     if (!c) return;
     // International barcode/POS standard: suppress accidental duplicate reads of the
     // SAME code within the cooldown (one presentation = one action). A deliberate
@@ -166,10 +169,10 @@ export default function PosScreen() {
     if (last && last.code === c && now - last.at < SAME_CODE_COOLDOWN_MS) return;
     lastScanRef.current = { code: c, at: now };
 
-    const pkg = data.productBarcodes.find((b) => b.barcode === c);
+    const pkg = data.productBarcodes.find((b) => barcodesMatch(b.barcode, c));
     const product = pkg
       ? data.products.find((p) => p.id === pkg.productId && p.isActive)
-      : data.products.find((p) => p.barcode === c && p.isActive);
+      : data.products.find((p) => p.isActive && (barcodesMatch(p.barcode, c) || p.sku.toLowerCase() === c.toLowerCase()));
     if (product) {
       const units = unitsOf(product);
       const unit = (pkg?.unitId ? units.find((u) => u.id === pkg.unitId) : undefined)

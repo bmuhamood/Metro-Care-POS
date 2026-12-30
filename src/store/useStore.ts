@@ -732,25 +732,28 @@ export const useStore = create<POSState>()((set, get) => ({
   // Server-confirmed saves: local state is committed only after the server accepts the write.
   // Errors roll back and are rethrown so callers (modals) can stay open and show the reason.
   addProduct: async (product, initialStock) => {
+    let costWarning: string | null = null;
     try {
-      await api.saveProduct(product);
+      costWarning = await api.saveProduct(product);
     } catch (err) {
+      // Product row itself was not saved on the server: do not show it as saved locally.
       await get().refresh(['products']).catch(() => undefined);
       reportError(err, 'Save product');
       throw err;
     }
+    // Product row IS on the server from here on: always commit it to local state.
     set((state) => ({ products: [...state.products.filter((p) => p.id !== product.id), product] }));
     if (initialStock && initialStock.quantity > 0) {
       try {
         await api.adjustStock({ branchId: initialStock.branchId, productId: product.id, mode: 'opening', qty: initialStock.quantity, reason: 'Initial stock on product creation' });
         await get().refresh(['branch_stock', 'stock_movements']);
       } catch (stockErr) {
-        await get().refresh(['products']).catch(() => undefined);
-        reportError(stockErr, 'Initial stock');
+        await get().refresh(['branch_stock', 'stock_movements']).catch(() => undefined);
         const m = stockErr instanceof Error ? stockErr.message : String(stockErr);
         throw new Error(`Product was saved, but initial stock could not be added: ${m}`);
       }
     }
+    if (costWarning) throw new Error(costWarning);
     notifySuccess(`Product "${product.name}" added.`, 'Products');
   },
 
@@ -759,14 +762,18 @@ export const useStore = create<POSState>()((set, get) => ({
     if (!product) return;
     const updated = { ...product, ...updates };
     try {
-      await api.saveProduct(updated);
+      const costWarning = await api.saveProduct(updated);
       set((state) => ({
         products: state.products.map((p) => (p.id === id ? updated : p)),
       }));
+      if (costWarning) throw new Error(costWarning);
       notifySuccess(`Product "${updated.name}" updated.`, 'Products');
     } catch (err) {
-      await get().refresh(['products']).catch(() => undefined);
-      reportError(err, 'Save product');
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.startsWith('Product was saved')) {
+        await get().refresh(['products']).catch(() => undefined);
+        reportError(err, 'Save product');
+      }
       throw err;
     }
   },

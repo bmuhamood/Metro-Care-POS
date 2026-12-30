@@ -7,10 +7,50 @@ export const SAME_CODE_COOLDOWN_MS = 1500;
 /** Settle debounce between two different decodes so a single shaky frame cannot fire twice. */
 export const ANY_CODE_COOLDOWN_MS = 250;
 
+/**
+ * Clean scanner/keyboard output and unwrap GS1 Digital Link QR URLs to their GTIN.
+ * Example: https://gs1kenya.org/01/6161116390073?3103=000500 -> 6161116390073
+ * 14-digit GTINs with a leading indicator "0" normalize to their 13-digit EAN/UPC form
+ * (the mod-10 check digit is identical). Plain barcodes / alphanumeric SKUs are unchanged.
+ */
 export function normalizeBarcode(raw: unknown): string {
-  return String(raw ?? '')
+  const cleaned = String(raw ?? '')
     .replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, '')
     .trim();
+  const gs1 = /(?:^|\/)\s*01\s*\/\s*(\d{8,14})(?=$|[/?\s])/.exec(cleaned);
+  if (gs1) {
+    const gtin = gs1[1];
+    if (/^0\d{13}$/.test(gtin)) return gtin.slice(1);
+    return gtin;
+  }
+  return cleaned;
+}
+
+/** Keys a code can match under when looking up products (handles stored URLs, case and leading 0). */
+export function barcodeMatchKeys(raw: unknown): string[] {
+  const cleaned = String(raw ?? '').replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, '').trim().toLowerCase();
+  const norm = normalizeBarcode(raw).toLowerCase();
+  const keys = new Set<string>();
+  if (cleaned) keys.add(cleaned);
+  if (norm) keys.add(norm);
+  if (/^0\d{13}$/.test(norm)) keys.add(norm.slice(1));
+  if (/^\d{13}$/.test(norm)) keys.add(`0${norm}`);
+  return [...keys];
+}
+
+export function barcodesMatch(a: unknown, b: unknown): boolean {
+  const ka = barcodeMatchKeys(a);
+  if (!ka.length) return false;
+  const set = new Set(barcodeMatchKeys(b));
+  return ka.some((k) => set.has(k));
+}
+
+/** True for a UNIQUE violation on the product SKU (never for barcode/name duplicates). */
+export function isSkuConflictError(err: unknown): boolean {
+  const msg = String((err as { message?: string })?.message || err || '');
+  if (!/sku/i.test(msg)) return false;
+  if (/barcode/i.test(msg) && !/products_[a-z0-9_]*sku/i.test(msg)) return false;
+  return /already used|duplicate|\b23505\b|unique|already exists/i.test(msg);
 }
 
 /**

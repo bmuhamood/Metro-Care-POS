@@ -17,7 +17,7 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
   const [fileName, setFileName] = useState('');
   const [fileError, setFileError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok: number; failed: string[] } | null>(null);
+  const [result, setResult] = useState<{ ok: number; failed: string[]; warnings: string[] } | null>(null);
 
   const validRows = useMemo(() => rows.filter((r) => r.rowNumber > 0 && r.errors.length === 0), [rows]);
   const errorRows = useMemo(() => rows.filter((r) => r.errors.length > 0), [rows]);
@@ -50,6 +50,7 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
     if (!validRows.length) return;
     setBusy(true);
     const failed: string[] = [];
+    const warnings: string[] = [];
     let ok = 0;
     const catMap = new Map(categories.map((c) => [c.name.trim().toLowerCase(), c]));
     const supMap = new Map(suppliers.map((s) => [s.name.trim().toLowerCase(), s]));
@@ -58,6 +59,7 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
     const seenName = new Set(products.map((p) => p.name.trim().toLowerCase()));
 
     for (const r of validRows) {
+      let productSaved = false;
       try {
         const sku = r.sku || generateUniqueSku(seenSku);
         if (seenSku.has(sku.toLowerCase()) || seenName.has(r.name.toLowerCase())) {
@@ -101,7 +103,9 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
           sellingUnits: r.sellingUnits,
           purchaseUnits: r.purchaseUnits,
         };
-        await api.saveProduct(product);
+        const costWarning = await api.saveProduct(product);
+        productSaved = true;
+        if (costWarning) warnings.push(`Row ${r.rowNumber} (${r.name}): ${costWarning}`);
         if (r.initialStock > 0) {
           const branch = branchMap.get(r.branchName.toLowerCase()) || branches.find((b) => b.id === currentUser?.branchId) || branches[0];
           if (!branch) throw new Error('No branch available for initial stock');
@@ -114,7 +118,13 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
         seenName.add(r.name.toLowerCase());
         ok++;
       } catch (e) {
-        failed.push(`Row ${r.rowNumber}: ${e instanceof Error ? e.message : 'Import failed'}`);
+        const msg = e instanceof Error ? e.message : 'Import failed';
+        if (productSaved) {
+          warnings.push(`Row ${r.rowNumber} (${r.name}): product was saved, but initial stock could not be added (${msg}). Add stock from the product list.`);
+          ok++;
+        } else {
+          failed.push(`Row ${r.rowNumber}: ${msg}`);
+        }
       }
     }
 
@@ -126,7 +136,7 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
       reportError(e, 'Refresh after bulk import');
     }
     setBusy(false);
-    setResult({ ok, failed });
+    setResult({ ok, failed, warnings });
     if (ok > 0) notifySuccess(`Imported ${ok} product${ok === 1 ? '' : 's'}.`, 'Products');
   };
 
@@ -222,6 +232,14 @@ export const ProductBulkImport: React.FC<{ onClose: () => void }> = ({ onClose }
                   <p className="font-semibold">{result.failed.length} row(s) skipped:</p>
                   <ul className="list-disc pl-5 text-xs max-h-40 overflow-y-auto">
                     {result.failed.map((f, i) => <li key={i}>{f}</li>)}
+                  </ul>
+                </div>
+              ) : null}
+              {result.warnings.length ? (
+                <div className="text-amber-700 dark:text-amber-300 space-y-1">
+                  <p className="font-semibold">Saved with notes:</p>
+                  <ul className="list-disc pl-5 text-xs max-h-40 overflow-y-auto">
+                    {result.warnings.map((w, i) => <li key={i}>{w}</li>)}
                   </ul>
                 </div>
               ) : null}

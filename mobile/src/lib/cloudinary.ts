@@ -47,37 +47,77 @@ export function publicIdFromCloudinaryUrl(url: string, tenantId?: string | null)
   }
 }
 
-async function getAccessToken(): Promise<string> {
+async function getAccessToken(forceRefresh = false): Promise<string> {
   const { data } = await supabase.auth.getSession();
-  if (data.session?.access_token) return data.session.access_token;
+  const s = data.session;
+  const expMs = s?.expires_at ? s.expires_at * 1000 : 0;
+  const expiredOrSoon = !s || !expMs || expMs < Date.now() + 30_000;
+  if (!forceRefresh && s?.access_token && !expiredOrSoon) return s.access_token;
   const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
   if (refreshed.session?.access_token) return refreshed.session.access_token;
+  if (!forceRefresh && s?.access_token) return s.access_token;
   throw new Error('Your sign-in has expired. Please sign in again.');
 }
 
-async function signedRequest<T>(path: string, payload: Record<string, unknown>): Promise<T> {
-  const token = await getAccessToken();
-  let response: Response;
+async function postApiWithTimeout(
+  path: string,
+  payload: Record<string, unknown>,
+  token: string,
+  timeoutMs = 25_000,
+): Promise<{ status: number; ok: boolean; text: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    response = await fetch(endpoint(path), {
+    const response = await fetch(endpoint(path), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     });
-  } catch {
+    const text = await response.text().catch(() => '');
+    return { status: response.status, ok: response.ok, text };
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      throw new Error('The image server took too long to respond. Check your internet connection and try again.');
+    }
     throw new Error('Could not reach the image server. Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
   }
-  const text = await response.text().catch(() => '');
+}
+
+async function signedRequest<T>(path: string, payload: Record<string, unknown>): Promise<T> {
+  const token = await getAccessToken(false);
+  let res = await postApiWithTimeout(path, payload, token);
+  if (res.status === 401) {
+    const fresh = await getAccessToken(true);
+    res = await postApiWithTimeout(path, payload, fresh);
+  }
   let data: any = {};
-  try { data = text ? JSON.parse(text) : {}; } catch { /* non-JSON response (e.g. Vercel error page) */ }
-  if (!response.ok) {
+  try { data = res.text ? JSON.parse(res.text) : {}; } catch { /* non-JSON response (e.g. Vercel error page) */ }
+  if (!res.ok) {
     const serverMsg = typeof data?.error === 'string' ? data.error : (data?.error?.message || '');
-    if (response.status === 404) {
+    if (res.status === 404) {
       throw new Error('Image server is not deployed yet. Ask the administrator to deploy the /api endpoints and set EXPO_PUBLIC_API_BASE_URL.');
     }
-    throw new Error(serverMsg || `Image server returned error ${response.status}. Please try again.`);
+    throw new Error(serverMsg || `Image server returned error ${res.status}. Please try again.`);
   }
   return data as T;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      throw new Error('Image upload timed out. Check your internet connection and tap Save again.');
+    }
+    throw new Error('Could not reach the image server. Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Compress/resize on-device before uploading to keep uploads fast and storage small. */
@@ -154,12 +194,7 @@ export async function uploadCloudinaryImage(
   // @ts-expect-error React Native FormData file object
   form.append('file', { uri: opt.uri, name: opt.name, type: opt.mime });
 
-  let uploadRes: Response;
-  try {
-    uploadRes = await fetch(signed.uploadUrl, { method: 'POST', body: form });
-  } catch {
-    throw new Error('Could not reach the image server. Check your connection and try again.');
-  }
+  const uploadRes = await fetchWithTimeout(signed.uploadUrl, { method: 'POST', body: form }, 60_000);
   const uploaded = await uploadRes.json().catch(() => ({}));
   if (!uploadRes.ok || !uploaded?.secure_url) {
     console.warn('[cloudinary] Upload rejected:', uploaded?.error?.message || uploadRes.status);

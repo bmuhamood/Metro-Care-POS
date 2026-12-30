@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, uid, emptySettings, AppData, User, Branch, Product, Category, Supplier, Sale, SaleItem, BranchStock, StockMovement, StockRequest, StockRequestItem, StockAddition, StockTransfer, TransferItem, Customer, CreditSale, Notification, AuditLog, Expense, Capital, AccountBalance, Settings } from '../lib/api';
 import { todayISO } from '../lib/format';
-import { normalizeMessage } from '../lib/errorBus';
+import { normalizeMessage, isNetworkFailure } from '../lib/errorBus';
 import { publishFlash } from '../lib/flashStore';
 import { setTheme, getThemeMode, ThemeMode } from '../theme';
 
@@ -138,7 +138,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return String(e || '');
     })();
-    if (/fetch|network|internet|connection|timeout|offline|unreachable|failed to fetch|network request failed/i.test(raw)) setOffline(true);
+    void raw;
+    if (isNetworkFailure(e)) setOffline(true);
     const f = { type: 'error' as const, text: normalizeMessage(e, msg) };
     publishFlash(f);
     setFlash(f);
@@ -289,24 +290,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveProduct = useCallback(async (p: Product, image?: { uri: string; name: string; mimeType?: string }): Promise<string | null> => {
     requireWritable();
     let imageUrl = p.imageUrl;
-    let photoWarning: string | null = null;
+    let photoError: string | null = null;
     if (image) {
       try {
         imageUrl = await api.uploadImage(image.uri, image.name, p.id, image.mimeType, p.imageUrl);
       } catch (e) {
         // Never lose the whole product entry because photo hosting failed (e.g. weak network / 504).
-        // Product details are saved first; user can retry the photo on the still-open edit form.
-        const msg = e instanceof Error ? e.message : String(e);
-        photoWarning = `Product saved, but the photo could not be uploaded: ${msg}\nYour product is already saved. Tap Save again to retry the photo, or close this form and add the photo later.`;
+        // Photo retry is offered after the product row itself has been saved on the server.
+        photoError = normalizeMessage(e);
         imageUrl = p.imageUrl;
       }
     }
     const final: Product = { ...p, imageUrl };
-    await api.saveProduct(final);
+    // Throws ONLY if the product row itself failed to save (nothing is marked saved locally then).
+    const costWarning = await api.saveProduct(final);
     const list = dataRef.current.products.filter((x) => x.id !== p.id);
     push('products', [...list, final]);
     saveAudit('create/update', 'products', `Saved product "${p.name}"`);
-    return photoWarning;
+    const warnings: string[] = [];
+    if (photoError) {
+      warnings.push(`The photo could not be uploaded (${photoError}). Your product IS saved — tap Save again on this open form to retry the photo, or close it and add the photo later.`);
+    }
+    if (costWarning) warnings.push(costWarning);
+    return warnings.length ? warnings.join('\n') : null;
   }, [push, saveAudit, requireWritable]);
 
   const saveCategory = useCallback(async (c: Category) => {
